@@ -27,7 +27,7 @@
         <result column="parameters" jdbcType="CLOB" property="parameters"/>
         <result column="current_log_id" jdbcType="BIGINT" property="currentLogId"/>
         <result column="unique_key" jdbcType="VARCHAR" property="uniqueKey"/>
-        <result column="active_dedup_key" jdbcType="VARCHAR" property="activeDedupKey"/>
+        <result column="active_dedup_key" jdbcType="VARBINARY" property="activeDedupKey"/>
         <result column="max_execute_time" jdbcType="INTEGER" property="maxExecuteTime"/>
     </resultMap>
 
@@ -125,7 +125,8 @@
                 and unique_key = #{uniqueKey}
             </if>
             <if test="activeDedupKey!=null">
-                and active_dedup_key = #{activeDedupKey}
+                and (active_dedup_key = #{activeDedupKey,jdbcType=VARBINARY}
+                    or active_dedup_key = #{legacyActiveDedupKey,jdbcType=VARBINARY})
             </if>
             <if test="executor!=null">
                 AND executor = #{executor}
@@ -182,12 +183,7 @@
         #{executor},
         #{nextPlanTimeStrategy},
         #{uniqueKey},
-        CASE WHEN (#{status,jdbcType=TINYINT} = 0 OR #{status,jdbcType=TINYINT} = 1
-              OR (#{status,jdbcType=TINYINT} = 3 AND #{retryNum,jdbcType=INTEGER} > 0))
-            AND #{uniqueKey,jdbcType=VARCHAR} IS NOT NULL
-            AND #{taskCode,jdbcType=VARCHAR} IS NOT NULL
-            THEN SUBSTR(#{taskCode,jdbcType=VARCHAR}, 1, 128) || ':' || SUBSTR(#{uniqueKey,jdbcType=VARCHAR}, 1, 64)
-            ELSE NULL END,
+        #{activeDedupKey,jdbcType=VARBINARY},
         #{maxExecuteTime} -- 添加缺失的字段值
         )
     </insert>
@@ -286,13 +282,7 @@
                     max_execute_time = #{maxExecuteTime}, -- 添加缺失字段更新
                 </if>
                 unique_key = #{uniqueKey,jdbcType=VARCHAR},
-                active_dedup_key = CASE WHEN (#{status,jdbcType=TINYINT} = 0
-                    OR #{status,jdbcType=TINYINT} = 1
-                    OR (#{status,jdbcType=TINYINT} = 3 AND #{retryNum,jdbcType=INTEGER} > 0))
-                    AND #{uniqueKey,jdbcType=VARCHAR} IS NOT NULL
-                    AND #{taskCode,jdbcType=VARCHAR} IS NOT NULL
-                    THEN SUBSTR(#{taskCode,jdbcType=VARCHAR}, 1, 128) || ':' ||
-                        SUBSTR(#{uniqueKey,jdbcType=VARCHAR}, 1, 64) ELSE NULL END,
+                active_dedup_key = #{activeDedupKey,jdbcType=VARBINARY},
             </trim>
         </set>
         where id = #{id,jdbcType=BIGINT}
@@ -314,8 +304,7 @@
         update retry_task
         set status = 1,
             retry_num = retry_num - 1,
-            active_dedup_key = CASE WHEN unique_key IS NOT NULL AND task_code IS NOT NULL
-                THEN SUBSTR(task_code, 1, 128) || ':' || SUBSTR(unique_key, 1, 64) ELSE NULL END,
+            active_dedup_key = active_dedup_key,
             executor = #{executor,jdbcType=VARCHAR},
             next_plan_time = #{nextPlanTime,jdbcType=TIMESTAMP},
             gmt_modified = SYSDATE
@@ -338,9 +327,8 @@
     <update id="markTerminal" parameterType="com.smart.retry.mybatis.entity.RetryTaskDO">
         update retry_task
         set status = #{status,jdbcType=TINYINT},
-            active_dedup_key = CASE WHEN #{status,jdbcType=TINYINT} = 3 AND #{retryNum} > 0
-                AND unique_key IS NOT NULL AND task_code IS NOT NULL
-                THEN SUBSTR(task_code, 1, 128) || ':' || SUBSTR(unique_key, 1, 64) ELSE NULL END,
+            active_dedup_key = CASE WHEN #{status,jdbcType=TINYINT} = 3 AND #{retryNum,jdbcType=INTEGER} > 0
+                THEN active_dedup_key ELSE NULL END,
             next_plan_time = #{nextPlanTime,jdbcType=TIMESTAMP},
             gmt_modified = SYSDATE
             <if test="attribute != null">
@@ -357,8 +345,7 @@
         set status = 3,
             retry_num = retry_num - 1,
             active_dedup_key = CASE WHEN retry_num - 1 > 0
-                AND unique_key IS NOT NULL AND task_code IS NOT NULL
-                THEN SUBSTR(task_code, 1, 128) || ':' || SUBSTR(unique_key, 1, 64) ELSE NULL END,
+                THEN active_dedup_key ELSE NULL END,
             executor = #{executor,jdbcType=VARCHAR},
             <if test="attribute != null">
                 attribute = #{attribute,jdbcType=CLOB},
@@ -391,8 +378,7 @@
         set status = 0,
             retry_num = retry_num + 1,
             origin_retry_num = COALESCE(origin_retry_num, retry_num) + 1,
-            active_dedup_key = CASE WHEN unique_key IS NOT NULL AND task_code IS NOT NULL
-                THEN SUBSTR(task_code, 1, 128) || ':' || SUBSTR(unique_key, 1, 64) ELSE NULL END,
+            active_dedup_key = active_dedup_key,
             executor = NULL,
             next_plan_time = SYSDATE,
             gmt_modified = SYSDATE

@@ -51,8 +51,17 @@ public class RetryTaskDO extends BaseEntity {
 
     private String uniqueKey;
 
+    private byte[] activeDedupKey;
+
     private int nextPlanTimeStrategy;
 
+    public byte[] getActiveDedupKey() {
+        return activeDedupKey;
+    }
+
+    public void setActiveDedupKey(byte[] activeDedupKey) {
+        this.activeDedupKey = activeDedupKey;
+    }
     public int getNextPlanTimeStrategy() {
         return nextPlanTimeStrategy;
     }

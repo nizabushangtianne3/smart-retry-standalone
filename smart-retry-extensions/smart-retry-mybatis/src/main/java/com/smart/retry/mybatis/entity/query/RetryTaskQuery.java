@@ -68,7 +68,9 @@ public class RetryTaskQuery {
 
     private String uniqueKey;
 
-    private String activeDedupKey;
+    private byte[] activeDedupKey;
+
+    private byte[] legacyActiveDedupKey;
 
     private Date nextPlanTime;
 
@@ -139,12 +141,20 @@ public class RetryTaskQuery {
         this.uniqueKey = uniqueKey;
     }
 
-    public String getActiveDedupKey() {
+    public byte[] getActiveDedupKey() {
         return activeDedupKey;
     }
 
-    public void setActiveDedupKey(String activeDedupKey) {
+    public void setActiveDedupKey(byte[] activeDedupKey) {
         this.activeDedupKey = activeDedupKey;
+    }
+
+    public byte[] getLegacyActiveDedupKey() {
+        return legacyActiveDedupKey;
+    }
+
+    public void setLegacyActiveDedupKey(byte[] legacyActiveDedupKey) {
+        this.legacyActiveDedupKey = legacyActiveDedupKey;
     }
 
     public int getLimit() {

@@ -23,6 +23,7 @@
         <result column="parameters" jdbcType="LONGVARCHAR" property="parameters"/>
         <result column="current_log_id" jdbcType="BIGINT" property="currentLogId"/>
         <result column="unique_key" jdbcType="VARCHAR" property="uniqueKey"/>
+        <result column="active_dedup_key" jdbcType="VARBINARY" property="activeDedupKey"/>
     </resultMap>
     
     <sql id="base_columns">
@@ -51,6 +52,10 @@
                 <if test="maxNextPlanTime!=null">AND next_plan_time &lt;= #{maxNextPlanTime}</if>
                 <if test="creator!=null">AND creator = #{creator}</if>
                 <if test="uniqueKey!=null">AND unique_key = #{uniqueKey}</if>
+                <if test="activeDedupKey!=null">
+                    AND (active_dedup_key = #{activeDedupKey,jdbcType=VARBINARY}
+                        OR active_dedup_key = #{legacyActiveDedupKey,jdbcType=VARBINARY})
+                </if>
                 <if test="minGmtCreate!=null">AND gmt_create &gt;= #{minGmtCreate}</if>
                 <if test="maxGmtCreate!=null">AND gmt_create &lt;= #{maxGmtCreate}</if>
             </trim>
@@ -68,14 +73,11 @@
                 #{taskCode}, #{status}, #{intervalSecond}, #{delaySecond},
                 #{nextPlanTime}, #{retryNum}, #{attribute}, #{parameters},
                 #{originRetryNum}, #{currentLogId}, #{creator}, #{executor},
-                #{nextPlanTimeStrategy}, #{uniqueKey},
-                CASE WHEN (#{status} = 0 OR #{status} = 1 OR (#{status} = 3 AND #{retryNum} > 0))
-                    THEN CASE WHEN #{uniqueKey} IS NULL THEN NULL
-                         ELSE CONCAT(LEFT(#{taskCode}, 128), ':', LEFT(#{uniqueKey}, 64)) END
-                    ELSE NULL END
+                #{nextPlanTimeStrategy}, #{uniqueKey}, #{activeDedupKey,jdbcType=VARBINARY}
         WHERE EXISTS (
             SELECT 1 FROM retry_sharding
-            WHERE id = #{shardingKey} AND instance_id IS NOT NULL AND instance_id != ''
+            WHERE id = #{shardingKey}
+                AND TRIM(REPLACE(instance_id, CHAR(9), ' ')) &lt;&gt; ''
         )
     </insert>
 
@@ -88,10 +90,7 @@
             <if test="originRetryNum != null">origin_retry_num = #{originRetryNum},</if>
             <if test="parameters != null">parameters = #{parameters},</if>
             <if test="status != null">status = #{status},</if>
-            active_dedup_key = CASE WHEN (#{status} IN (0, 1) OR (#{status} = 3 AND #{retryNum} > 0))
-                THEN CASE WHEN unique_key IS NULL THEN NULL
-                     ELSE CONCAT(LEFT(task_code, 128), ':', LEFT(unique_key, 64)) END
-                ELSE NULL END,
+            active_dedup_key = #{activeDedupKey,jdbcType=VARBINARY},
         </set>
     </sql>
 
@@ -111,10 +110,7 @@
             <if test="task.originRetryNum != null">origin_retry_num = #{task.originRetryNum},</if>
             <if test="task.parameters != null">parameters = #{task.parameters},</if>
             status = #{task.status},
-            active_dedup_key = CASE WHEN (#{task.status} IN (0, 1) OR (#{task.status} = 3 AND #{task.retryNum} > 0))
-                THEN CASE WHEN unique_key IS NULL THEN NULL
-                     ELSE CONCAT(LEFT(task_code, 128), ':', LEFT(unique_key, 64)) END
-                ELSE NULL END,
+            active_dedup_key = #{task.activeDedupKey,jdbcType=VARBINARY},
         </set>
         WHERE id = #{task.id}
         <!-- 同时匹配读取快照，防止调度线程完成后被旧快照重新置为待执行。 -->

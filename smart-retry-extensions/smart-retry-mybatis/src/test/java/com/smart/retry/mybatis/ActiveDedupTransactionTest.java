@@ -45,6 +45,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.io.Reader;
 
+import static com.smart.retry.common.utils.ActiveDedupKeys.of;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static com.smart.retry.common.utils.ActiveDedupKeys.encode;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -273,7 +276,7 @@ class ActiveDedupTransactionTest {
                 "每次超时执行都应累计已消耗尝试，不能抹平动态退避进度");
         assertTrue(revived.getOriginRetryNum() > 63,
                 "回归必须覆盖指数退避的既有 63 次边界");
-        assertEquals("dedup-test:dead-budget-" + database, revived.getActiveDedupKey());
+        assertArrayEquals(encode(of("dedup-test", "dead-budget-" + database)), revived.getActiveDedupKey());
         assertNull(revived.getExecutor());
         assertEquals(taskId, repository.saveRetryTask(task("dead-budget-" + database, 3)));
         assertEquals(1, countActiveTasks("dead-budget-" + database));
@@ -297,7 +300,7 @@ class ActiveDedupTransactionTest {
         assertEquals(1, persisted.getRetryNum());
         assertTrue(persisted.getNextPlanTime().getTime() >= originalNextPlanTime + 1000L,
                 "未注册处理器必须持久化退避后的计划时间");
-        assertEquals("unregistered-handler-code:unregistered-plan-key", persisted.getActiveDedupKey());
+        assertArrayEquals(encode(of("unregistered-handler-code", "unregistered-plan-key")), persisted.getActiveDedupKey());
     }
 
     @ParameterizedTest
@@ -322,7 +325,7 @@ class ActiveDedupTransactionTest {
         retryableFailure.setStatus(RetryTaskStatus.FAIL.getCode());
         retryableFailure.setRetryNum(1);
         assertEquals(1, repository.updateRetryTask(retryableFailure));
-        assertEquals("dedup-test:general-update-key",
+        assertArrayEquals(encode(of("dedup-test", "general-update-key")),
                 repository.getRetryTask(second).getActiveDedupKey());
         assertEquals(second, repository.saveRetryTask(task("general-update-key", 2)));
     }
@@ -341,7 +344,7 @@ class ActiveDedupTransactionTest {
         RetryTaskDO active = repository.getRetryTask(taskId);
         assertEquals(RetryTaskStatus.WAITING.getCode(), active.getStatus());
         assertEquals(2, active.getRetryNum());
-        assertEquals("renamed-task:snapshot-after", active.getActiveDedupKey());
+        assertArrayEquals(encode(of("renamed-task", "snapshot-after")), active.getActiveDedupKey());
 
         RetryTaskDO terminal = repository.getRetryTask(taskId);
         terminal.setStatus(RetryTaskStatus.SUCCESS.getCode());
@@ -360,7 +363,7 @@ class ActiveDedupTransactionTest {
         assertNull(repository.getRetryTask(taskId).getActiveDedupKey());
 
         RetryTaskDO withoutBusinessKey = repository.getRetryTask(taskId);
-        withoutBusinessKey.setUniqueKey(null);
+        withoutBusinessKey.setUniqueKey("");
         withoutBusinessKey.setStatus(RetryTaskStatus.WAITING.getCode());
         withoutBusinessKey.setRetryNum(1);
         assertEquals(1, repository.updateRetryTask(withoutBusinessKey));
@@ -402,6 +405,8 @@ class ActiveDedupTransactionTest {
         assertEquals(first, reused);
         assertEquals(0, duplicate.getRetryNum());
         assertEquals(RetryTaskStatus.RUNNING.getCode(), duplicate.getStatus());
+        assertEquals(first, duplicate.getId());
+        assertEquals(0L, duplicate.getShardingKey());
     }
 
     @ParameterizedTest
@@ -422,7 +427,7 @@ class ActiveDedupTransactionTest {
         RetryTaskDO revived = repository.getRetryTask(taskId);
         assertEquals(RetryTaskStatus.WAITING.getCode(), revived.getStatus());
         assertEquals(1, revived.getRetryNum());
-        assertEquals("dedup-test:revive-running-key", revived.getActiveDedupKey());
+        assertArrayEquals(encode(of("dedup-test", "revive-running-key")), revived.getActiveDedupKey());
         assertNull(revived.getExecutor());
         assertEquals(taskId, repository.saveRetryTask(task("revive-running-key", 3)));
         assertEquals(1, countActiveTasks("revive-running-key"));
@@ -443,6 +448,84 @@ class ActiveDedupTransactionTest {
         assertEquals(1, countActiveTasks(repeat('u', 64)));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"mysql", "postgresql", "oracle"})
+    void ambiguousLegacyBusinessPairs_createIndependentActiveTasks(String database) {
+        initializeDatabase(database);
+        RetryTaskDO first = task("b:c", 2);
+        first.setTaskCode("a");
+        first.setParameters("{\"task\":\"first\"}");
+        RetryTaskDO second = task("c", 2);
+        second.setTaskCode("a:b");
+        second.setParameters("{\"task\":\"second\"}");
+
+        long firstId = repository.saveRetryTask(first);
+        long secondId = repository.saveRetryTask(second);
+
+        assertNotEquals(firstId, secondId);
+        assertEquals("{\"task\":\"first\"}", repository.getRetryTask(firstId).getParameters());
+        assertEquals("{\"task\":\"second\"}", repository.getRetryTask(secondId).getParameters());
+        assertNotEquals(repository.getRetryTask(firstId).getActiveDedupKey(),
+                repository.getRetryTask(secondId).getActiveDedupKey());
+        assertEquals(secondId, repository.saveRetryTask(second));
+        com.smart.retry.mybatis.entity.query.RetryTaskQuery query =
+                new com.smart.retry.mybatis.entity.query.RetryTaskQuery();
+        query.setMinRetryNum(1);
+        assertEquals(2, taskDao.countByQuery(query));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"mysql", "postgresql", "oracle"})
+    void legacyActivityKey_isReusedOnlyWithExactOriginalBusinessFields(String database) throws Exception {
+        initializeDatabase(database);
+        long legacyId = repository.saveRetryTask(task("legacy-key", 2));
+        try (java.sql.Connection connection = dataSource.getConnection();
+             java.sql.Statement statement = connection.createStatement()) {
+            statement.executeUpdate("UPDATE retry_task SET active_dedup_key = 'dedup-test:legacy-key' WHERE id = "
+                    + legacyId);
+        }
+
+        assertEquals(legacyId, repository.saveRetryTask(task("legacy-key", 2)));
+        com.smart.retry.mybatis.entity.query.RetryTaskQuery query =
+                new com.smart.retry.mybatis.entity.query.RetryTaskQuery();
+        query.setMinRetryNum(1);
+        assertEquals(1, taskDao.countByQuery(query));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"mysql", "postgresql", "oracle"})
+    void legacyActivityKeyCollision_doesNotReuseDifferentBusinessFields(String database) throws Exception {
+        initializeDatabase(database);
+        long legacyId = repository.saveRetryTask(task("b:c", 2));
+        try (java.sql.Connection connection = dataSource.getConnection();
+             java.sql.Statement statement = connection.createStatement()) {
+            statement.executeUpdate("UPDATE retry_task SET active_dedup_key = 'a:b:c' WHERE id = " + legacyId);
+        }
+
+        RetryTaskDO differentBusinessKey = task("c", 2);
+        differentBusinessKey.setTaskCode("a:b");
+        long secondId = repository.saveRetryTask(differentBusinessKey);
+
+        assertNotEquals(legacyId, secondId);
+        com.smart.retry.mybatis.entity.query.RetryTaskQuery query =
+                new com.smart.retry.mybatis.entity.query.RetryTaskQuery();
+        query.setMinRetryNum(1);
+        assertEquals(2, taskDao.countByQuery(query));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"mysql", "postgresql", "oracle"})
+    void supplementaryUnicode_usesSameCharacterLengthInJavaAndSql(String database) {
+        initializeDatabase(database);
+        String taskCode = repeat('😀', 128);
+        RetryTaskDO task = task("key", 1);
+        task.setTaskCode(taskCode);
+        long taskId = repository.saveRetryTask(task);
+
+        assertArrayEquals(encode("128:" + taskCode + "key"), repository.getRetryTask(taskId).getActiveDedupKey());
+        assertEquals(taskId, repository.saveRetryTask(task));
+    }
+
     @Test
     void oraclePagination_appliesOffsetAfterOrdering() {
         initializeDatabase("oracle");
@@ -460,36 +543,29 @@ class ActiveDedupTransactionTest {
         assertNotEquals(first, result.get(0).getId());
     }
 
-    @Test
-    void nullUniqueKey_doesNotParticipateInActiveDeduplication() {
-        initializeDatabase("oracle");
-        long first = repository.saveRetryTask(task(null, 2));
-        long second = repository.saveRetryTask(task(null, 2));
-        assertNotEquals(first, second);
-        assertNull(repository.getRetryTask(first).getActiveDedupKey());
+    @ParameterizedTest
+    @ValueSource(strings = {"mysql", "postgresql", "oracle"})
+    void nullOrBlankUniqueKey_doesNotParticipateInActiveDeduplication(String database) {
+        initializeDatabase(database);
+        for (String uniqueKey : new String[]{null, "", " ", "\t"}) {
+            long first = repository.saveRetryTask(task(uniqueKey, 2));
+            long second = repository.saveRetryTask(task(uniqueKey, 2));
+            assertNotEquals(first, second);
+            assertNull(repository.getRetryTask(first).getUniqueKey());
+            assertNull(repository.getRetryTask(first).getActiveDedupKey());
+            assertNull(repository.getRetryTask(second).getActiveDedupKey());
+        }
+    }
 
-        RetryTaskDO claim = new RetryTaskDO();
-        claim.setId(first);
-        claim.setExecutor("worker-a");
-        claim.setNextPlanTime(new Date());
-        claim.setExpectedRetryNum(2);
-        claim.setShardingKey(0L);
-        assertEquals(1, repository.claimRetryTask(claim));
-        assertNull(repository.getRetryTask(first).getActiveDedupKey());
-        RetryTaskDO terminal = new RetryTaskDO();
-        terminal.setId(first);
-        terminal.setStatus(RetryTaskStatus.FAIL.getCode());
-        terminal.setExecutor("worker-a");
-        terminal.setRetryNum(1);
-        terminal.setNextPlanTime(new Date());
-        assertEquals(1, repository.markRetryTaskTerminal(terminal));
-        assertNull(repository.getRetryTask(first).getActiveDedupKey());
-        RetryTaskDO failed = new RetryTaskDO();
-        failed.setId(second);
-        failed.setExecutor("worker-b");
-        failed.setRetryNum(2);
-        assertEquals(1, repository.markNullTaskObjectFail(failed));
-        assertNull(repository.getRetryTask(second).getActiveDedupKey());
+    @ParameterizedTest
+    @ValueSource(strings = {"mysql", "postgresql", "oracle"})
+    void mapperBlankUniqueKey_neverCreatesActiveDedupKey(String database) {
+        initializeDatabase(database);
+        for (String uniqueKey : new String[]{"", " ", "\t"}) {
+            RetryTaskDO task = task(uniqueKey, 2);
+            taskDao.insert(task);
+            assertNull(repository.getRetryTask(task.getId()).getActiveDedupKey());
+        }
     }
 
     @Test
@@ -556,7 +632,7 @@ class ActiveDedupTransactionTest {
                     + "max_execute_time INT, next_plan_time TIMESTAMP, retry_num INT,"
                     + "creator VARCHAR(64), executor VARCHAR(64), origin_retry_num INT,"
                     + "current_log_id BIGINT, unique_key VARCHAR(64),"
-                    + "next_plan_time_strategy INT, active_dedup_key VARCHAR(193),"
+                    + "next_plan_time_strategy INT, active_dedup_key VARBINARY(784),"
                     + "CONSTRAINT uk_retry_task_active_dedup UNIQUE (active_dedup_key))");
             statement.execute("CREATE SEQUENCE SEQ_RETRY_TASK_ID START WITH 100");
             statement.execute("CREATE TABLE retry_sharding ("

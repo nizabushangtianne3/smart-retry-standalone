@@ -28,7 +28,7 @@ public class RetryTaskDO extends BaseEntity {
     private String parameters;
 
 
-    private long shardingKey;
+    private Long shardingKey;
 
     private String attribute;
 
@@ -36,17 +36,17 @@ public class RetryTaskDO extends BaseEntity {
      *
      * 任务状态 '最终执行状态 0:待执行,1:执行中,-1:执行失败,2:执行成功'
      */
-    private int status;
+    private Integer status;
 
-    private int intervalSecond;
+    private Integer intervalSecond;
 
-    private int delaySecond;
+    private Integer delaySecond;
 
     private Integer maxExecuteTime;
 
     private Date nextPlanTime;
 
-    private int retryNum;
+    private Integer retryNum;
 
     private Integer expectedRetryNum;
 
@@ -54,7 +54,7 @@ public class RetryTaskDO extends BaseEntity {
 
 
 
-    private int originRetryNum;
+    private Integer originRetryNum;
 
     private String creator;
 
@@ -64,15 +64,15 @@ public class RetryTaskDO extends BaseEntity {
 
     private String uniqueKey;
 
-    private String activeDedupKey;
+    private byte[] activeDedupKey;
 
-    private int nextPlanTimeStrategy;
+    private Integer nextPlanTimeStrategy;
 
-    public int getNextPlanTimeStrategy() {
+    public Integer getNextPlanTimeStrategy() {
         return nextPlanTimeStrategy;
     }
 
-    public void setNextPlanTimeStrategy(int nextPlanTimeStrategy) {
+    public void setNextPlanTimeStrategy(Integer nextPlanTimeStrategy) {
         this.nextPlanTimeStrategy = nextPlanTimeStrategy;
     }
 
@@ -92,11 +92,11 @@ public class RetryTaskDO extends BaseEntity {
         this.uniqueKey = uniqueKey;
     }
 
-    public String getActiveDedupKey() {
+    public byte[] getActiveDedupKey() {
         return activeDedupKey;
     }
 
-    public void setActiveDedupKey(String activeDedupKey) {
+    public void setActiveDedupKey(byte[] activeDedupKey) {
         this.activeDedupKey = activeDedupKey;
     }
 
@@ -124,11 +124,11 @@ public class RetryTaskDO extends BaseEntity {
         this.parameters = parameters;
     }
 
-    public long getShardingKey() {
+    public Long getShardingKey() {
         return shardingKey;
     }
 
-    public void setShardingKey(long shardingKey) {
+    public void setShardingKey(Long shardingKey) {
         this.shardingKey = shardingKey;
     }
 
@@ -141,27 +141,27 @@ public class RetryTaskDO extends BaseEntity {
         this.attribute = attribute;
     }
 
-    public int getStatus() {
+    public Integer getStatus() {
         return status;
     }
 
-    public void setStatus(int status) {
+    public void setStatus(Integer status) {
         this.status = status;
     }
 
-    public int getIntervalSecond() {
+    public Integer getIntervalSecond() {
         return intervalSecond;
     }
 
-    public void setIntervalSecond(int intervalSecond) {
+    public void setIntervalSecond(Integer intervalSecond) {
         this.intervalSecond = intervalSecond;
     }
 
-    public int getDelaySecond() {
+    public Integer getDelaySecond() {
         return delaySecond;
     }
 
-    public void setDelaySecond(int delaySecond) {
+    public void setDelaySecond(Integer delaySecond) {
         this.delaySecond = delaySecond;
     }
 
@@ -181,11 +181,11 @@ public class RetryTaskDO extends BaseEntity {
         this.nextPlanTime = nextPlanTime;
     }
 
-    public int getRetryNum() {
+    public Integer getRetryNum() {
         return retryNum;
     }
 
-    public void setRetryNum(int retryNum) {
+    public void setRetryNum(Integer retryNum) {
         this.retryNum = retryNum;
     }
 
@@ -206,11 +206,11 @@ public class RetryTaskDO extends BaseEntity {
     }
 
 
-    public int getOriginRetryNum() {
+    public Integer getOriginRetryNum() {
         return originRetryNum;
     }
 
-    public void setOriginRetryNum(int originRetryNum) {
+    public void setOriginRetryNum(Integer originRetryNum) {
         this.originRetryNum = originRetryNum;
     }
 

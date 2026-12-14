@@ -1,6 +1,7 @@
 package com.smart.retry.web.service;
 
 import com.smart.retry.common.constant.RetryTaskStatus;
+import com.smart.retry.common.utils.ActiveDedupKeys;
 import com.smart.retry.web.dao.RetryShardingDao;
 import com.smart.retry.web.dao.RetryTaskDao;
 import com.smart.retry.web.dto.task.TaskQueryRequest;
@@ -12,13 +13,18 @@ import com.smart.retry.web.entity.query.RetryTaskQuery;
 import com.smart.retry.web.exception.BusinessException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DuplicateKeyException;
 
 import java.sql.SQLException;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -192,7 +198,7 @@ class TaskServiceTest {
         when(taskDao.insert(any())).thenAnswer(invocation -> {
             RetryTaskDO task = invocation.getArgument(0);
             task.setId(8L);
-            assertEquals("business-1", task.getUniqueKey());
+            assertEquals(" business-1 ", task.getUniqueKey());
             return 1L;
         });
 
@@ -200,9 +206,30 @@ class TaskServiceTest {
     }
 
     @Test
-    void createTreatsBlankUniqueKeyAsOptional() {
+    void createReusesExactBusinessKeyAndDoesNotRequireRequestedSharding() {
         TaskCreateRequest request = createRequest();
-        request.setUniqueKey("  ");
+        RetryTaskDO persisted = task(RetryTaskStatus.RUNNING.getCode(), 1);
+        persisted.setId(41L);
+        persisted.setShardingKey(7L);
+        when(taskDao.selectByQuery(any())).thenReturn(Collections.singletonList(persisted));
+
+        assertEquals(41L, service.createTask(request));
+
+        ArgumentCaptor<RetryTaskQuery> queryCaptor = ArgumentCaptor.forClass(RetryTaskQuery.class);
+        verify(taskDao).selectByQuery(queryCaptor.capture());
+        assertEquals("orders", queryCaptor.getValue().getTaskCode());
+        assertEquals(" business-1 ", queryCaptor.getValue().getUniqueKey());
+        assertArrayEquals(ActiveDedupKeys.encode(ActiveDedupKeys.of("orders", " business-1 ")), queryCaptor.getValue().getActiveDedupKey());
+        verify(shardingDao, never()).selectById(anyLong());
+        verify(taskDao, never()).insert(any());
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", " ", "\t"})
+    void createTreatsBlankUniqueKeyAsOptional(String uniqueKey) {
+        TaskCreateRequest request = createRequest();
+        request.setUniqueKey(uniqueKey);
         when(taskDao.insert(any())).thenAnswer(invocation -> {
             RetryTaskDO task = invocation.getArgument(0);
             task.setId(9L);
@@ -211,6 +238,7 @@ class TaskServiceTest {
         });
 
         assertEquals(9L, service.createTask(request));
+        verify(taskDao, never()).selectByQuery(any());
     }
 
     @Test

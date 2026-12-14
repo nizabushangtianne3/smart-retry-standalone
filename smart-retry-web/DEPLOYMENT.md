@@ -96,14 +96,14 @@ mvn clean package -DskipTests
 #### 步骤3: 运行应用
 
 ```bash
-java -jar target/smart-retry-web-1.0.3.jar
+java -jar target/smart-retry-web-1.0.4.jar
 ```
 
 ### 3.3 方式三：后台运行（生产环境）
 
 #### 使用nohup
 ```bash
-nohup java -jar target/smart-retry-web-1.0.3.jar > app.log 2>&1 &
+nohup java -jar target/smart-retry-web-1.0.4.jar > app.log 2>&1 &
 ```
 
 #### 使用systemd（推荐）
@@ -120,7 +120,7 @@ Type=simple
 User=smartretry
 Group=smartretry
 WorkingDirectory=/opt/smart-retry-web
-ExecStart=/usr/bin/java -jar /opt/smart-retry-web/smart-retry-web-1.0.3.jar
+ExecStart=/usr/bin/java -jar /opt/smart-retry-web/smart-retry-web-1.0.4.jar
 SuccessExitStatus=143
 TimeoutStopSec=10
 Restart=on-failure
@@ -229,7 +229,7 @@ FROM openjdk:17-slim
 
 WORKDIR /app
 
-COPY target/smart-retry-web-1.0.3.jar app.jar
+COPY target/smart-retry-web-1.0.4.jar app.jar
 
 EXPOSE 8076
 
@@ -241,7 +241,7 @@ ENTRYPOINT ["java", "-jar", "app.jar"]
 ```bash
 cd smart-retry-web
 mvn clean package -DskipTests
-docker build -t smart-retry-web:1.0.3 .
+docker build -t smart-retry-web:1.0.4 .
 ```
 
 ### 6.3 运行容器
@@ -253,7 +253,7 @@ docker run -d \
   -e SPRING_DATASOURCE_URL=jdbc:mysql://host.docker.internal:3306/smart_retry \
   -e SPRING_DATASOURCE_USERNAME=root \
   -e SPRING_DATASOURCE_PASSWORD=root \
-  smart-retry-web:1.0.3
+  smart-retry-web:1.0.4
 ```
 
 或使用 `docker-compose.yml`：
@@ -323,7 +323,7 @@ java -jar \
   -Xmx2g \
   -XX:+UseG1GC \
   -XX:MaxGCPauseMillis=200 \
-  smart-retry-web-1.0.3.jar
+  smart-retry-web-1.0.4.jar
 ```
 
 ## 八、常见问题
@@ -343,7 +343,7 @@ java -jar \
 
 增加JVM堆内存：
 ```bash
-java -Xms4g -Xmx4g -jar smart-retry-web-1.0.3.jar
+java -Xms4g -Xmx4g -jar smart-retry-web-1.0.4.jar
 ```
 
 ### 8.4 前端资源404

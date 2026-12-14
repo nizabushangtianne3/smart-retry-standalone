@@ -316,7 +316,7 @@ pnpm dev
 
 3. 运行
    ```bash
-   java -jar target/smart-retry-web-1.0.3.jar
+   java -jar target/smart-retry-web-1.0.4.jar
    ```
 
 ## 注意事项

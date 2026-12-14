@@ -2,16 +2,17 @@
 -- ============================================================
 -- 文件：smart_retry_mysql.sql
 -- 描述：Smart-Retry 框架 MySQL 数据库建表脚本
--- 版本：1.0.3
+-- 版本：1.0.4
 -- 创建时间：2026-03-27
 -- 更新记录：
 --   2026-03-27 初始版本，包含 retry_sharding 和 retry_task 表
 --   2026-12-13 新增活动任务唯一索引及已有表升级步骤
 --   2026-12-14 统一活动任务字段维护与心跳毫秒精度升级说明
+--   2026-12-14 活动键改为无歧义 Unicode 字符长度前缀，支持旧键回填
 -- ============================================================
 -- 使用说明：
 -- 1. 本脚本用于创建 Smart-Retry 框架所需的数据库表结构
--- 2. 请在 MySQL 5.7 或更高版本中执行
+-- 2. 请在 MySQL 5.7.9 或更高版本中执行；活动键为 VARBINARY(784)，按 UTF-8 字节精确比较
 -- 3. 执行前请确保有足够的权限创建表、索引等对象
 -- 4. 建议在生产环境执行前在测试环境验证
 -- ============================================================
@@ -52,14 +53,14 @@ CREATE TABLE `retry_task` (
                               `origin_retry_num` int DEFAULT NULL COMMENT '存放任务原始的次数',
                               `current_log_id` bigint DEFAULT NULL COMMENT '当前运行日志id',
                               `unique_key` varchar(64) DEFAULT NULL COMMENT '唯一标识',
-                              `active_dedup_key` varchar(193) DEFAULT NULL COMMENT '活动任务去重键，值为task_code:unique_key，终态为NULL',
+                              `active_dedup_key` VARBINARY(784) DEFAULT NULL COMMENT '活动任务去重键，值为CHAR_LENGTH(task_code):task_code+unique_key，终态为NULL',
                               `next_plan_time_strategy` int DEFAULT NULL COMMENT '下次计划时间策略（对应 NextPlanTimeStrategyEnum 枚举）',
                               KEY `idx_next_plan_time` (`next_plan_time`),
                               KEY `idx_status_sharding_key_next_plan_time_retry_num` (`status`,sharding_key,`next_plan_time`,`retry_num`),
                               KEY `idx_gmt_create_sharding_key` (`gmt_create`,`sharding_key`),
                               KEY `idx_unique_key` (`unique_key`),
                               UNIQUE KEY `uk_retry_task_active_dedup` (`active_dedup_key`)
-) ENGINE=InnoDB AUTO_INCREMENT=1094 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='重试任务表';
+) ENGINE=InnoDB AUTO_INCREMENT=1094 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin ROW_FORMAT=DYNAMIC COMMENT='重试任务表';
 
 -- ============================================================
 -- 索引说明：
@@ -88,22 +89,34 @@ ALTER TABLE `retry_sharding`
     MODIFY `last_heartbeat` DATETIME(3) DEFAULT NULL COMMENT '最后心跳时间';
 
 -- 活动任务去重升级（旧库未添加过活动键时执行）。
--- ALTER TABLE `retry_task` ADD COLUMN `active_dedup_key` varchar(193) DEFAULT NULL
---     COLLATE utf8mb4_bin COMMENT '活动任务去重键，值为task_code:unique_key，终态为NULL' AFTER `unique_key`;
+-- ALTER TABLE `retry_task` ADD COLUMN `active_dedup_key` VARBINARY(784) DEFAULT NULL
+--     COMMENT '活动任务去重键，值为CHAR_LENGTH(task_code):task_code+unique_key，终态为NULL' AFTER `unique_key`;
+-- 已有 v1.0.3 字段时必须删除旧索引后扩列、清空并覆盖旧格式键，禁止保留旧索引原地 UPDATE。
+-- ALTER TABLE `retry_task` DROP INDEX `uk_retry_task_active_dedup`;
+-- UPDATE `retry_task` SET `active_dedup_key` = NULL;
+-- ALTER TABLE `retry_task`
+--     MODIFY `active_dedup_key` VARBINARY(784) DEFAULT NULL
+--     COMMENT '活动任务去重键，值为CHAR_LENGTH(task_code):task_code+unique_key，终态为NULL';
 -- UPDATE `retry_task`
 -- SET `active_dedup_key` = CASE
---     WHEN `status` IN (0,1) OR (`status` = 3 AND `retry_num` > 0)
---     THEN CONCAT(LEFT(`task_code`, 128), ':', LEFT(`unique_key`, 64))
+--     WHEN (`status` IN (0,1) OR (`status` = 3 AND `retry_num` > 0))
+--         AND `task_code` IS NOT NULL
+--         AND TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
+--             `unique_key`, CHAR(10), ' '), CHAR(13), ' '), CHAR(9), ' '),
+--             CHAR(12), ' '), CHAR(11), ' ')) <> ''
+--     THEN CONVERT(CONCAT(CHAR_LENGTH(LEFT(`task_code`, 128)), ':',
+--         LEFT(`task_code`, 128), LEFT(`unique_key`, 64)) USING utf8mb4)
 --     ELSE NULL END;
 -- ALTER TABLE `retry_task`
 --     ADD UNIQUE KEY `uk_retry_task_active_dedup` (`active_dedup_key`);
--- 活动键使用 utf8mb4_bin 等大小写敏感比较规则，与业务键区分大小写的约定一致。
--- 升级语句已显式指定 utf8mb4_bin；若字段已存在，须先核对并修正其实际排序规则。
+-- 活动键使用 VARBINARY 按原始 UTF-8 字节存储，不使用 BINARY(N) 的补零语义；历史键迁移前请先核对原始字节内容。
 --
 -- 发现仍遗留重复活动任务的检查（必须返回 0 行后再创建唯一索引）：
 -- SELECT `task_code`,`unique_key`,COUNT(*) AS duplicate_count
 -- FROM `retry_task`
--- WHERE `unique_key` IS NOT NULL
+-- WHERE TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
+--     `unique_key`, CHAR(10), ' '), CHAR(13), ' '), CHAR(9), ' '),
+--     CHAR(12), ' '), CHAR(11), ' ')) <> ''
 --   AND (`status` IN (0,1) OR (`status` = 3 AND `retry_num` > 0))
 -- GROUP BY `task_code`,`unique_key`
 -- HAVING COUNT(*) > 1;

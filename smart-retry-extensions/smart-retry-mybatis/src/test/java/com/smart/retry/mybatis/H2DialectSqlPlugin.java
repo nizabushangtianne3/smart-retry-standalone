@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
 
 /**
  * @Author smart-retry
- * @Version H2DialectSqlPlugin.java, v 0.1 2026年12月14日 04:00 smart-retry
+ * @Version H2DialectSqlPlugin.java, v 0.2 2026年12月14日 smart-retry
  * @Description: 将 H2 不支持的数据库时钟表达式转换为等价的可执行语句
  */
 @Intercepts(@Signature(type = StatementHandler.class, method = "prepare", args = {Connection.class, Integer.class}))

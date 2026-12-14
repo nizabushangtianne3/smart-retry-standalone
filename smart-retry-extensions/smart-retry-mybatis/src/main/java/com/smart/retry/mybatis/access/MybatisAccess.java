@@ -58,7 +58,7 @@ public class MybatisAccess implements RetryTaskAccess {
         List<RetryTask> retryTasks = new ArrayList<>(retryTaskDOS.size());
         for (RetryTaskDO retryTask : retryTaskDOS) {
             RetryTask retryTaskDo = new RetryTask();
-            BeanUtils.copyProperties(retryTask, retryTaskDo);
+            copyPersistenceFields(retryTask, retryTaskDo);
             retryTasks.add(retryTaskDo);
         }
         return retryTasks;
@@ -71,7 +71,7 @@ public class MybatisAccess implements RetryTaskAccess {
             return null;
         }
         RetryTask retryTaskDo = new RetryTask();
-        BeanUtils.copyProperties(retryTask, retryTaskDo);
+        copyPersistenceFields(retryTask, retryTaskDo);
         return retryTaskDo;
     }
     @Override
@@ -83,7 +83,7 @@ public class MybatisAccess implements RetryTaskAccess {
         List<RetryTask> retryTasks = new ArrayList<>(retryTaskDOS.size());
         for (RetryTaskDO retryTask : retryTaskDOS) {
             RetryTask retryTaskDo = new RetryTask();
-            BeanUtils.copyProperties(retryTask, retryTaskDo);
+            copyPersistenceFields(retryTask, retryTaskDo);
             retryTasks.add(retryTaskDo);
         }
         return retryTasks;
@@ -105,7 +105,7 @@ public class MybatisAccess implements RetryTaskAccess {
         List<RetryTask> retryTasks = new ArrayList<>(retryTaskDOS.size());
         for (RetryTaskDO retryTask : retryTaskDOS) {
             RetryTask retryTaskDo = new RetryTask();
-            BeanUtils.copyProperties(retryTask, retryTaskDo);
+            copyPersistenceFields(retryTask, retryTaskDo);
             retryTasks.add(retryTaskDo);
         }
         return retryTasks;
@@ -127,14 +127,17 @@ public class MybatisAccess implements RetryTaskAccess {
         BeanUtils.copyProperties(retryTask, retryTaskDO);
         long taskId = retryTaskRepo.saveRetryTask(retryTaskDO);
         if (taskId > 0 && retryTaskDO.getId() != null) {
-            retryTask.setId(retryTaskDO.getId());
-            retryTask.setStatus(retryTaskDO.getStatus());
-            retryTask.setRetryNum(retryTaskDO.getRetryNum());
-            retryTask.setOriginRetryNum(retryTaskDO.getOriginRetryNum());
-            retryTask.setNextPlanTime(retryTaskDO.getNextPlanTime());
-            retryTask.setShardingKey(retryTaskDO.getShardingKey());
+            copyPersistenceFields(retryTaskDO, retryTask);
         }
         return taskId;
+    }
+
+    // 数据库中的可空数值必须转换为运行时的 primitive 缺省值，避免拆箱 NPE；
+    // 同时保证复用命中时回写完整快照（含业务键与执行载荷）。
+    private static void copyPersistenceFields(RetryTaskDO source, RetryTask target) {
+        BeanUtils.copyProperties(source, target, "nextPlanTimeStrategy");
+        target.setNextPlanTimeStrategy(source.getNextPlanTimeStrategy() == null
+                ? 0 : source.getNextPlanTimeStrategy());
     }
 
     @Override

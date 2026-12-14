@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 smart-retry 是一个基于 Spring AOP 的轻量级重试框架，将重试任务与业务事务绑定，通过数据库持久化保证最终一致性。支持多实例自动接管、死信检测、历史清理等功能。
 
 - **GroupId**: `com.smart.retry`
-- **版本**: `${smart.retry.version}` (当前 1.0.3)
+- **版本**: `${smart.retry.version}` (当前 1.0.4)
 - **Java**: 17
 - **Spring Boot**: 3.3.5
 - **持久层**: MyBatis（支持 MySQL、PostgreSQL、Oracle）

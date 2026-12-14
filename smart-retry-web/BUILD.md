@@ -134,7 +134,7 @@ mvn clean package -DskipTests
 
 #### 步骤 3: 运行应用
 ```bash
-java -jar target/smart-retry-web-1.0.3.jar
+java -jar target/smart-retry-web-1.0.4.jar
 ```
 
 ---
@@ -303,8 +303,8 @@ static/
 
 ```
 target/
-├── smart-retry-web-1.0.3.jar          # 可执行 JAR
-├── smart-retry-web-1.0.3.jar.original # 原始 JAR（未重新打包）
+├── smart-retry-web-1.0.4.jar          # 可执行 JAR
+├── smart-retry-web-1.0.4.jar.original # 原始 JAR（未重新打包）
 └── classes/                            # 编译后的类文件
 ```
 
@@ -321,12 +321,12 @@ target/
 
 2. 上传 JAR 文件到服务器
    ```bash
-   scp target/smart-retry-web-1.0.3.jar user@server:/opt/smart-retry/
+   scp target/smart-retry-web-1.0.4.jar user@server:/opt/smart-retry/
    ```
 
 3. 在服务器上运行
    ```bash
-   java -jar /opt/smart-retry/smart-retry-web-1.0.3.jar
+   java -jar /opt/smart-retry/smart-retry-web-1.0.4.jar
    ```
 
 ### Docker 部署（待实现）

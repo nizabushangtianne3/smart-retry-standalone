@@ -79,7 +79,7 @@ class TaskServiceTransactionTest {
                     + "attribute CLOB, parameters CLOB, origin_retry_num INT,"
                     + "current_log_id BIGINT, creator VARCHAR(64), executor VARCHAR(64),"
                     + "next_plan_time_strategy INT, unique_key VARCHAR(64),"
-                    + "active_dedup_key VARCHAR(193),"
+                    + "active_dedup_key VARBINARY(784),"
                     + "CONSTRAINT uk_retry_task_active_dedup UNIQUE (active_dedup_key))");
             statement.execute("CREATE TABLE retry_sharding ("
                     + "id BIGINT PRIMARY KEY, gmt_create TIMESTAMP NOT NULL,"

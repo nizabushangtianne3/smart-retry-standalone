@@ -6,7 +6,7 @@
 
     <groupId>com.smart.retry</groupId>
     <artifactId>smart-retry</artifactId>
-    <version>1.0.3</version>
+    <version>1.0.4</version>
     <packaging>pom</packaging>
     <modules>
         <module>smart-retry-common</module>
@@ -20,7 +20,7 @@
     </modules>
 
     <properties>
-        <smart.retry.version>1.0.3</smart.retry.version>
+        <smart.retry.version>1.0.4</smart.retry.version>
         <maven.compiler.target>17</maven.compiler.target>
         <maven.compiler.source>17</maven.compiler.source>
         <java.version>17</java.version>

@@ -1,12 +1,13 @@
 -- ============================================================
 -- 文件：smart_retry_oracle.sql
 -- 描述：Smart-Retry 框架 Oracle 数据库建表脚本
--- 版本：1.0.3
+-- 版本：1.0.4
 -- 创建时间：2026-03-27
 -- 更新记录：
 --   2026-03-27 初始版本，包含 retry_sharding 和 retry_task 表
 --   2026-12-13 新增活动任务唯一索引及已有表升级步骤
---   2026-12-14 统一活动任务字段维护与升级说明
+---   2026-12-14 统一活动任务字段维护与升级说明
+--   2026-12-14 活动键改为无歧义 Unicode 字符长度前缀，支持旧键回填
 -- ============================================================
 -- 使用说明：
 -- 1. 本脚本用于创建 Smart-Retry 框架所需的数据库表结构
@@ -86,7 +87,7 @@ CREATE TABLE retry_task (
     origin_retry_num        NUMBER(10),
     current_log_id          NUMBER(20),
     unique_key              VARCHAR2(64 CHAR),
-    active_dedup_key        VARCHAR2(193 CHAR),
+    active_dedup_key        RAW(784),
     next_plan_time_strategy NUMBER(10)
 );
 
@@ -126,7 +127,7 @@ COMMENT ON COLUMN retry_task.executor IS '执行者';
 COMMENT ON COLUMN retry_task.origin_retry_num IS '存放任务原始的次数';
 COMMENT ON COLUMN retry_task.current_log_id IS '当前运行日志id';
 COMMENT ON COLUMN retry_task.unique_key IS '唯一标识';
-COMMENT ON COLUMN retry_task.active_dedup_key IS '活动任务去重键，值为task_code:unique_key，终态为NULL';
+COMMENT ON COLUMN retry_task.active_dedup_key IS '活动任务去重键，值为LENGTH(task_code):task_code+unique_key 的 UTF-8 字节串，终态为NULL';
 COMMENT ON COLUMN retry_task.next_plan_time_strategy IS '下次计划时间策略（对应 NextPlanTimeStrategyEnum 枚举）';
 
 -- 添加表注释
@@ -175,19 +176,27 @@ END;
 -- 升级前停止任务写入并备份；DATE 转 TIMESTAMP 属于在线重写，须按生产变更窗口执行。
 -- 若 active_dedup_key 已存在，跳过下方 ADD，仅执行 MODIFY 和注释。
 -- ============================================================
--- ALTER TABLE retry_task ADD (active_dedup_key VARCHAR2(193 CHAR));
--- COMMENT ON COLUMN retry_task.active_dedup_key IS '活动任务去重键，值为task_code:unique_key，终态为NULL';
+-- ALTER TABLE retry_task ADD (active_dedup_key RAW(784));
+-- COMMENT ON COLUMN retry_task.active_dedup_key IS '活动任务去重键，值为LENGTH(task_code):task_code+unique_key 的 UTF-8 字节串，终态为NULL';
+-- 已有 v1.0.3 字段时先删除旧索引并清空旧键，禁止保留旧索引原地 UPDATE。
+-- DROP INDEX uk_retry_task_active_dedup;
+-- UPDATE retry_task SET active_dedup_key = NULL;
+-- COMMIT;
 -- ALTER TABLE retry_task MODIFY (
 --     gmt_create TIMESTAMP(3),
 --     task_code VARCHAR2(128 CHAR),
 --     unique_key VARCHAR2(64 CHAR),
---     active_dedup_key VARCHAR2(193 CHAR)
+--     active_dedup_key RAW(784)
 -- );
 -- UPDATE retry_task
 -- SET active_dedup_key = CASE
 --     WHEN (status IN (0,1) OR (status = 3 AND retry_num > 0))
---         AND task_code IS NOT NULL AND unique_key IS NOT NULL
---     THEN SUBSTR(task_code, 1, 128) || ':' || SUBSTR(unique_key, 1, 64)
+--         AND task_code IS NOT NULL
+--         AND TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
+--             unique_key, CHR(10), ' '), CHR(13), ' '), CHR(9), ' '),
+--             CHR(12), ' '), CHR(11), ' ')) IS NOT NULL
+--     THEN UTL_RAW.CAST_TO_RAW(LENGTH(SUBSTR(task_code, 1, 128)) || ':' ||
+--         SUBSTR(task_code, 1, 128) || SUBSTR(unique_key, 1, 64))
 --     ELSE NULL END;
 -- COMMIT;
 -- CREATE UNIQUE INDEX uk_retry_task_active_dedup ON retry_task (active_dedup_key);
@@ -195,8 +204,11 @@ END;
 -- 发现仍遗留重复活动任务的检查（必须返回 0 行后再创建唯一索引）：
 -- SELECT task_code, unique_key, COUNT(*) AS duplicate_count
 -- FROM retry_task
--- WHERE unique_key IS NOT NULL
+-- WHERE TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
+--     unique_key, CHR(10), ' '), CHR(13), ' '), CHR(9), ' '),
+--     CHR(12), ' '), CHR(11), ' ')) IS NOT NULL
 --   AND task_code IS NOT NULL
 --   AND (status IN (0,1) OR (status = 3 AND retry_num > 0))
 -- GROUP BY task_code, unique_key
 -- HAVING COUNT(*) > 1;
+-- AL32UTF8 下 RAW(784) 可容纳最长键的原始 UTF-8 字节，并按字节精确比较。

@@ -54,7 +54,7 @@ public class MybatisAccessClaimTest {
         assertEquals("id 应正确传播", id, passed.getId());
         assertEquals("executor 应正确传播", executor, passed.getExecutor());
         assertEquals("nextPlanTime 应正确传播", nextPlanTime, passed.getNextPlanTime());
-        assertEquals("shardingKey 应正确传播", shardingKey.longValue(), passed.getShardingKey());
+        assertEquals("shardingKey 应正确传播", shardingKey, passed.getShardingKey());
         assertEquals("expectedRetryNum 应正确传播", expectedRetryNum, passed.getExpectedRetryNum());
     }
 

@@ -1,3 +1,5 @@
+> 仓库地址：https://github.com/nizabushangtianne3/smart-retry-standalone
+
 # 整体架构
 ![整体架构.png](整体架构.png)
 ### 目前本组件已经在生产环境使用，欢迎大家使用。如果有问题、欢迎提 issue。
@@ -240,7 +242,7 @@ CREATE TABLE `retry_task` (
   `origin_retry_num` int DEFAULT NULL COMMENT '存放任务原始的次数',
   `current_log_id` bigint DEFAULT NULL COMMENT '当前运行日志id',
   `unique_key` varchar(64) DEFAULT NULL COMMENT '唯一标识',
-  `active_dedup_key` varchar(193) DEFAULT NULL COMMENT '活动任务去重键，值为task_code:unique_key，终态为NULL',
+  `active_dedup_key` varbinary(784) DEFAULT NULL COMMENT '活动任务去重键，值为CHAR_LENGTH(task_code):task_code+unique_key 的 UTF-8 字节串，终态为NULL',
   `next_plan_time_strategy` int DEFAULT NULL,
   KEY `idx_next_plan_time` (`next_plan_time`),
   KEY `idx_status_sharding_key_next_plan_time_retry_num` (`status`,sharding_key,`next_plan_time`,`retry_num`),
@@ -251,7 +253,7 @@ CREATE TABLE `retry_task` (
 
 ```
 
-> 同一 `task_code + unique_key` 只允许一个活动任务。活动任务包括待执行、执行中及仍有剩余次数的失败任务，其 `active_dedup_key` 为 `task_code:unique_key`；成功或次数耗尽后该字段置为 `NULL`，可创建下一轮任务。数据库在该字段上建立单列唯一索引，兼容 Oracle 的多 NULL 语义。并发创建遇到唯一约束冲突时抛出异常并回滚。`task_code` 限制 128 个 Unicode 字符，`unique_key` 限制 64 个 Unicode 字符，超限直接拒绝，不按截断值合并不同业务键。已有表必须按 [数据库升级步骤](doc/README.md#已有表升级) 清理遗留重复、添加字段与唯一索引；Oracle/PostgreSQL 脚本位于 `doc/`。
+> 同一 `task_code + unique_key` 只允许一个活动任务。活动任务包括待执行、执行中及仍有剩余次数的失败任务，其 `active_dedup_key` 为 `Unicode字符数:task_code+unique_key`，避免两段中的冒号造成拼接碰撞；成功或次数耗尽后该字段置为 `NULL`，可创建下一轮任务。数据库在该字段上建立单列唯一索引，兼容 Oracle 的多 NULL 语义。并发创建遇到唯一约束冲突时抛出异常并回滚。`task_code` 限制 128 个 Unicode 字符，`unique_key` 限制 64 个 Unicode 字符，超限直接拒绝，不按截断值合并不同业务键；`unique_key` 为 `NULL`、空串或全空白时视为未填写，不参与活动去重。已有表必须按 [数据库升级步骤](doc/README.md#已有表升级) 清理遗留重复、扩容字段、全量回填新键并创建唯一索引；Oracle/PostgreSQL 脚本位于 `doc/`。
 
 ### 3. 配置 application.yml
 
@@ -598,8 +600,8 @@ public class EmailAlertNotify implements RetryTaskNotify {
 3. 在已验证的提交上创建并推送标签，例如：
 
    ```bash
-   git tag -a v1.0.3 <已验证提交> -m "Release v1.0.3"
-   git push origin v1.0.3
+   git tag -a v1.0.4 <已验证提交> -m "Release v1.0.4"
+   git push origin v1.0.4
    ```
 
 `.github/workflows/release.yml` 只接受 `v*` 标签，且要求标签提交已包含在远端 `main`。同名 Release 资产不允许覆盖。

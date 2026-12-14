@@ -48,7 +48,7 @@ start.bat
 ```bash
 cd smart-retry-web
 mvn clean package -DskipTests
-java -jar target/smart-retry-web-1.0.3.jar
+java -jar target/smart-retry-web-1.0.4.jar
 ```
 
 ## 步骤4: 访问系统
@@ -159,7 +159,7 @@ pnpm dev
 mvn clean package -DskipTests
 
 # 运行
-java -jar target/smart-retry-web-1.0.3.jar
+java -jar target/smart-retry-web-1.0.4.jar
 ```
 
 ✅ **阅读文档**: 

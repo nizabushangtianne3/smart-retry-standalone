@@ -1,12 +1,13 @@
 -- ============================================================
 -- 文件：smart_retry_pg.sql
 -- 描述：Smart-Retry 框架 PostgreSQL 数据库建表脚本
--- 版本：1.0.3
+-- 版本：1.0.4
 -- 创建时间：2026-03-27
 -- 更新记录：
 --   2026-03-27 初始版本，包含 retry_sharding 和 retry_task 表
 --   2026-12-13 新增活动任务唯一索引及已有表升级步骤
---   2026-12-14 统一活动任务字段维护与升级说明
+---   2026-12-14 统一活动任务字段维护与升级说明
+--   2026-12-14 活动键改为无歧义 Unicode 字符长度前缀，支持旧键回填
 -- ============================================================
 -- 使用说明：
 -- 1. 本脚本用于创建 Smart-Retry 框架所需的数据库表结构
@@ -70,7 +71,7 @@ CREATE TABLE retry_task (
     origin_retry_num INTEGER,
     current_log_id BIGINT,
     unique_key VARCHAR(64),
-    active_dedup_key VARCHAR(193),
+    active_dedup_key BYTEA,
     next_plan_time_strategy INTEGER
 );
 
@@ -97,7 +98,7 @@ COMMENT ON COLUMN retry_task.executor IS '执行者';
 COMMENT ON COLUMN retry_task.origin_retry_num IS '存放任务原始的次数';
 COMMENT ON COLUMN retry_task.current_log_id IS '当前运行日志id';
 COMMENT ON COLUMN retry_task.unique_key IS '唯一标识';
-COMMENT ON COLUMN retry_task.active_dedup_key IS '活动任务去重键，值为task_code:unique_key，终态为NULL';
+COMMENT ON COLUMN retry_task.active_dedup_key IS '活动任务去重键，值为CHAR_LENGTH(task_code):task_code+unique_key 的 UTF-8 字节串，终态为NULL';
 COMMENT ON COLUMN retry_task.next_plan_time_strategy IS '下次计划时间策略（对应 NextPlanTimeStrategyEnum 枚举）';
 
 -- 4. 创建索引
@@ -129,19 +130,29 @@ CREATE UNIQUE INDEX uk_retry_task_active_dedup ON retry_task(active_dedup_key);
 -- 活动任务定义：status IN (0,1)，或 status=3 且 retry_num>0。
 -- 创建唯一索引前，确保每个业务键至多保留一个这样的任务。
 -- ============================================================
--- ALTER TABLE retry_task ADD COLUMN active_dedup_key VARCHAR(193);
--- COMMENT ON COLUMN retry_task.active_dedup_key IS '活动任务去重键，值为task_code:unique_key，终态为NULL';
+-- ALTER TABLE retry_task ADD COLUMN active_dedup_key BYTEA;
+-- COMMENT ON COLUMN retry_task.active_dedup_key IS '活动任务去重键，值为CHAR_LENGTH(task_code):task_code+unique_key 的 UTF-8 字节串，终态为NULL';
+-- 已有 v1.0.3 字段时必须先删除唯一索引，再转换字段、清空并覆盖旧格式键，禁止保留旧索引原地 UPDATE。
+-- DROP INDEX uk_retry_task_active_dedup;
+-- ALTER TABLE retry_task ALTER COLUMN active_dedup_key TYPE BYTEA USING active_dedup_key::bytea;
 -- UPDATE retry_task
 -- SET active_dedup_key = CASE
---     WHEN status IN (0,1) OR (status = 3 AND retry_num > 0)
---     THEN LEFT(task_code, 128) || ':' || LEFT(unique_key, 64)
+--     WHEN (status IN (0,1) OR (status = 3 AND retry_num > 0))
+--         AND task_code IS NOT NULL
+--         AND TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
+--             unique_key, CHR(10), ' '), CHR(13), ' '), CHR(9), ' '),
+--             CHR(12), ' '), CHR(11), ' ')) <> ''
+--     THEN convert_to(CHAR_LENGTH(LEFT(task_code, 128)) || ':' ||
+--         LEFT(task_code, 128) || LEFT(unique_key, 64), 'UTF8')
 --     ELSE NULL END;
 -- CREATE UNIQUE INDEX uk_retry_task_active_dedup ON retry_task(active_dedup_key);
 --
 -- 发现仍遗留重复活动任务的检查（必须返回 0 行后再创建唯一索引）：
 -- SELECT task_code, unique_key, COUNT(*) AS duplicate_count
 -- FROM retry_task
--- WHERE unique_key IS NOT NULL
+-- WHERE TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
+--     unique_key, CHR(10), ' '), CHR(13), ' '), CHR(9), ' '),
+--     CHR(12), ' '), CHR(11), ' ')) <> ''
 --   AND (status IN (0,1) OR (status = 3 AND retry_num > 0))
 -- GROUP BY task_code, unique_key
 -- HAVING COUNT(*) > 1;

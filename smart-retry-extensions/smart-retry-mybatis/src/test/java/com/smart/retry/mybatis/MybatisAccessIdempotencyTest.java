@@ -27,8 +27,15 @@ class MybatisAccessIdempotencyTest {
         persisted.setRetryNum(2);
         persisted.setShardingKey(7L);
         persisted.setStatus(RetryTaskStatus.RUNNING.getCode());
+        persisted.setTaskCode("persisted-task");
+        persisted.setParameters("persisted-parameters");
+        persisted.setUniqueKey("persisted-key");
+        persisted.setNextPlanTimeStrategy(2);
         RetryTaskRepo repo = new StubRetryTaskRepo(persisted);
         RetryTask task = new RetryTask();
+        task.setTaskCode("incoming-task");
+        task.setParameters("incoming-parameters");
+        task.setUniqueKey("incoming-key");
         task.setDelaySecond(5);
         task.setIntervalSecond(1);
         task.setRetryNum(10);
@@ -43,6 +50,10 @@ class MybatisAccessIdempotencyTest {
         assertEquals(2, task.getRetryNum());
         assertEquals(7L, task.getShardingKey());
         assertEquals(RetryTaskStatus.RUNNING.getCode(), task.getStatus());
+        assertEquals("persisted-task", task.getTaskCode());
+        assertEquals("persisted-parameters", task.getParameters());
+        assertEquals("persisted-key", task.getUniqueKey());
+        assertEquals(2, task.getNextPlanTimeStrategy());
     }
 
     @Test
@@ -136,7 +147,10 @@ class MybatisAccessIdempotencyTest {
 
         @Override
         public RetryTaskDO getRetryTask(long id) {
-            throw new AssertionError("saveRetryTask must return the persisted task");
+            if (id == 0L || persisted == null) {
+                return null;
+            }
+            return persisted;
         }
 
         @Override

@@ -20,9 +20,13 @@ import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -39,8 +43,11 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static com.smart.retry.common.utils.ActiveDedupKeys.of;
+import com.smart.retry.common.utils.ActiveDedupKeys;
 
 public class TaskMapperConsistencyTest {
 
@@ -83,7 +90,7 @@ public class TaskMapperConsistencyTest {
                     + "attribute CLOB, parameters CLOB, origin_retry_num INT,"
                     + "current_log_id BIGINT, creator VARCHAR(64), executor VARCHAR(64),"
                     + "next_plan_time_strategy INT, unique_key VARCHAR(64),"
-                    + "active_dedup_key VARCHAR(193),"
+                    + "active_dedup_key VARBINARY(784),"
                     + "CONSTRAINT uk_retry_task_active_dedup UNIQUE (active_dedup_key))");
             statement.execute("CREATE TABLE retry_sharding ("
                     + "id BIGINT PRIMARY KEY, gmt_create TIMESTAMP NOT NULL,"
@@ -134,18 +141,44 @@ public class TaskMapperConsistencyTest {
     void activeKeyIsMaintainedForCreateTerminalAndReset() throws SQLException {
         RetryTaskDO task = task(RetryTaskStatus.WAITING.getCode(), 2);
         assertTrue(taskDao.insert(task) > 0);
-        assertEquals("orders:business-1", activeKey(task.getId()));
+        assertEquals(of("orders", "business-1"), activeKey(task.getId()));
 
-        RetryTaskDO persisted = taskDao.selectById(task.getId());
-        persisted.setStatus(RetryTaskStatus.SUCCESS.getCode());
-        persisted.setRetryNum(0);
-        assertEquals(1, taskDao.update(persisted));
+        RetryTaskDO terminal = taskDao.selectById(task.getId());
+        terminal.setStatus(RetryTaskStatus.SUCCESS.getCode());
+        terminal.setRetryNum(0);
+        recalculateActiveDedupKey(terminal);
+        assertEquals(1, taskDao.update(terminal));
         assertNull(activeKey(task.getId()));
 
-        persisted.setStatus(RetryTaskStatus.WAITING.getCode());
-        persisted.setRetryNum(2);
-        assertEquals(1, taskDao.update(persisted));
-        assertEquals("orders:business-1", activeKey(task.getId()));
+        RetryTaskDO waiting = taskDao.selectById(task.getId());
+        waiting.setStatus(RetryTaskStatus.WAITING.getCode());
+        waiting.setRetryNum(2);
+        recalculateActiveDedupKey(waiting);
+        assertEquals(1, taskDao.update(waiting));
+        assertEquals(of("orders", "business-1"), activeKey(task.getId()));
+    }
+    @Test
+    void ambiguousLegacyBusinessPairs_canBeCreatedIndependently() throws SQLException {
+        RetryTaskDO first = task(RetryTaskStatus.WAITING.getCode(), 2);
+        first.setTaskCode("a");
+        first.setUniqueKey("b:c");
+
+        recalculateActiveDedupKey(first);
+        first.setParameters("{\"task\":\"first\"}");
+        RetryTaskDO second = task(RetryTaskStatus.WAITING.getCode(), 2);
+        second.setTaskCode("a:b");
+        second.setUniqueKey("c");
+
+        recalculateActiveDedupKey(second);
+        second.setParameters("{\"task\":\"second\"}");
+
+        taskDao.insert(first);
+        taskDao.insert(second);
+
+        assertNotEquals(first.getId(), second.getId());
+        assertNotEquals(activeKey(first.getId()), activeKey(second.getId()));
+        assertEquals("{\"task\":\"first\"}", taskDao.selectById(first.getId()).getParameters());
+        assertEquals("{\"task\":\"second\"}", taskDao.selectById(second.getId()).getParameters());
     }
 
     @Test
@@ -214,9 +247,13 @@ public class TaskMapperConsistencyTest {
         RetryTaskDO matched = task(RetryTaskStatus.WAITING.getCode(), 2);
         matched.setTaskDesc("order invoice retry");
         matched.setUniqueKey("invoice-1");
+
+        recalculateActiveDedupKey(matched);
         RetryTaskDO unmatched = task(RetryTaskStatus.WAITING.getCode(), 2);
         unmatched.setTaskDesc("user account retry");
         unmatched.setUniqueKey("invoice-2");
+
+        recalculateActiveDedupKey(unmatched);
         taskDao.insert(matched);
         taskDao.insert(unmatched);
 
@@ -237,9 +274,13 @@ public class TaskMapperConsistencyTest {
         RetryTaskDO matched = task(RetryTaskStatus.WAITING.getCode(), 2);
         matched.setCreator("custom");
         matched.setUniqueKey("custom-1");
+
+        recalculateActiveDedupKey(matched);
         RetryTaskDO unmatched = task(RetryTaskStatus.WAITING.getCode(), 2);
         unmatched.setCreator("framework");
         unmatched.setUniqueKey("framework-1");
+
+        recalculateActiveDedupKey(unmatched);
         taskDao.insert(matched);
         taskDao.insert(unmatched);
 
@@ -260,12 +301,18 @@ public class TaskMapperConsistencyTest {
         taskDao.insert(terminal);
         RetryTaskDO stillRetrying = task(RetryTaskStatus.FAIL.getCode(), 2);
         stillRetrying.setUniqueKey("retrying");
+
+        recalculateActiveDedupKey(stillRetrying);
         taskDao.insert(stillRetrying);
         RetryTaskDO succeeded = task(RetryTaskStatus.SUCCESS.getCode(), 0);
         succeeded.setUniqueKey("succeeded");
+
+        recalculateActiveDedupKey(succeeded);
         taskDao.insert(succeeded);
         RetryTaskDO expired = task(RetryTaskStatus.FAIL.getCode(), 0);
         expired.setUniqueKey("expired");
+
+        recalculateActiveDedupKey(expired);
         taskDao.insert(expired);
 
         try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
@@ -369,7 +416,11 @@ public class TaskMapperConsistencyTest {
         RetryTaskDO first = task(RetryTaskStatus.WAITING.getCode(), 2);
         RetryTaskDO second = task(RetryTaskStatus.WAITING.getCode(), 2);
         first.setUniqueKey(null);
+
+        recalculateActiveDedupKey(first);
         second.setUniqueKey(null);
+
+        recalculateActiveDedupKey(second);
 
         taskDao.insert(first);
         taskDao.insert(second);
@@ -380,14 +431,150 @@ public class TaskMapperConsistencyTest {
         assertNull(activeKey(second.getId()));
     }
 
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", " ", "\t"})
+    void blankUniqueKeysDoNotParticipateInActiveDedup(String uniqueKey) throws SQLException {
+        RetryTaskDO first = task(RetryTaskStatus.WAITING.getCode(), 2);
+        RetryTaskDO second = task(RetryTaskStatus.WAITING.getCode(), 2);
+        first.setUniqueKey(uniqueKey);
+
+        recalculateActiveDedupKey(first);
+        second.setUniqueKey(uniqueKey);
+
+        recalculateActiveDedupKey(second);
+
+        taskDao.insert(first);
+        taskDao.insert(second);
+
+        assertNotEquals(first.getId(), second.getId());
+        assertNull(activeKey(first.getId()));
+        assertNull(activeKey(second.getId()));
+    }
+
+    @Test
+    void createPersistsNonBlankUniqueKeyWithoutTrimming() throws SQLException {
+        TaskCreateRequest request = createRequest();
+        request.setUniqueKey(" business-1 ");
+
+        Long taskId = new TaskService(taskDao, shardingDao).createTask(request);
+
+        RetryTaskDO persisted = taskDao.selectById(taskId);
+        assertEquals(" business-1 ", persisted.getUniqueKey());
+        assertEquals("6:orders business-1 ", activeKey(taskId));
+    }
+
+    @Test
+    void createReusesExistingTaskWithoutCheckingRequestedSharding() throws SQLException {
+        RetryTaskDO existing = task(RetryTaskStatus.RUNNING.getCode(), 0);
+        existing.setUniqueKey("business-1");
+
+        recalculateActiveDedupKey(existing);
+        existing.setShardingKey(7L);
+        existing.setParameters("{\"original\":true}");
+        try (Connection connection = DriverManager.getConnection(jdbcUrl, "sa", "");
+             Statement statement = connection.createStatement()) {
+            statement.execute("INSERT INTO retry_sharding "
+                    + "(id, gmt_create, creator_id, instance_id, status, last_heartbeat) "
+                    + "VALUES (7, CURRENT_TIMESTAMP, 'creator', '127.0.0.1:8087', 1, CURRENT_TIMESTAMP)");
+        }
+        taskDao.insert(existing);
+        try (Connection connection = DriverManager.getConnection(jdbcUrl, "sa", "");
+             Statement statement = connection.createStatement()) {
+            statement.execute("DELETE FROM retry_sharding WHERE id = 1");
+        }
+        TaskCreateRequest request = createRequest();
+        request.setUniqueKey("business-1");
+
+        Long reusedId = new TaskService(taskDao, shardingDao).createTask(request);
+
+        assertEquals(existing.getId(), reusedId);
+        assertEquals(1, taskDao.countByQuery(new RetryTaskQuery()));
+        assertEquals("{\"original\":true}", taskDao.selectById(reusedId).getParameters());
+    }
+
+    @Test
+    void createReusesLegacyKeyWithoutMatchingAnotherBusinessTask() throws SQLException {
+        RetryTaskDO existing = task(RetryTaskStatus.WAITING.getCode(), 2);
+        existing.setTaskCode("a");
+        existing.setUniqueKey("b:c");
+
+        recalculateActiveDedupKey(existing);
+        taskDao.insert(existing);
+        try (Connection connection = DriverManager.getConnection(jdbcUrl, "sa", "");
+             Statement statement = connection.createStatement()) {
+            statement.executeUpdate("UPDATE retry_task SET active_dedup_key = 'a:b:c' WHERE id = "
+                    + existing.getId());
+        }
+        TaskCreateRequest request = createRequest();
+        request.setTaskCode("a:b");
+        request.setUniqueKey("c");
+
+        Long newId = new TaskService(taskDao, shardingDao).createTask(request);
+
+        assertNotEquals(existing.getId(), newId);
+        assertEquals(2, taskDao.countByQuery(new RetryTaskQuery()));
+    }
+
+    @Test
+    void blankInstanceAfterPrecheckCannotBypassInsertGuard() {
+        RetryShardingDao delegate = new SqlSessionFactoryBuilder().build(sessionFactory.getConfiguration())
+                .openSession(true).getMapper(RetryShardingDao.class);
+        RetryShardingDao racingShardingDao = (RetryShardingDao) java.lang.reflect.Proxy.newProxyInstance(
+                RetryShardingDao.class.getClassLoader(), new Class<?>[]{RetryShardingDao.class}, (proxy, method, args) -> {
+                    Object result = method.invoke(delegate, args);
+                    if ("selectById".equals(method.getName())) {
+                        try (Connection connection = DriverManager.getConnection(jdbcUrl, "sa", "");
+                             Statement statement = connection.createStatement()) {
+                            statement.execute("UPDATE retry_sharding SET instance_id = '\t' WHERE id = 1");
+                        }
+                    }
+                    return result;
+                });
+        TaskCreateRequest request = createRequest();
+        request.setUniqueKey(null);
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> new TaskService(taskDao, racingShardingDao).createTask(request));
+
+        assertEquals(409, failure.getCode());
+        assertEquals(0, taskDao.countByQuery(new RetryTaskQuery()));
+    }
+
     @Test
     void nullUniqueKeyRemainsDisabledWhenResetFromSuccess() throws SQLException {
         RetryTaskDO task = task(RetryTaskStatus.SUCCESS.getCode(), 0);
         task.setUniqueKey(null);
+
+        recalculateActiveDedupKey(task);
         taskDao.insert(task);
         RetryTaskDO persisted = taskDao.selectById(task.getId());
         persisted.setStatus(RetryTaskStatus.WAITING.getCode());
+
+        recalculateActiveDedupKey(persisted);
         persisted.setRetryNum(2);
+
+        recalculateActiveDedupKey(persisted);
+
+        assertEquals(1, taskDao.update(persisted));
+
+        assertNull(activeKey(task.getId()));
+    }
+
+    @Test
+    void blankUniqueKeyRemainsDisabledWhenResetFromSuccess() throws SQLException {
+        RetryTaskDO task = task(RetryTaskStatus.SUCCESS.getCode(), 0);
+        task.setUniqueKey("\t");
+
+        recalculateActiveDedupKey(task);
+        taskDao.insert(task);
+        RetryTaskDO persisted = taskDao.selectById(task.getId());
+        persisted.setStatus(RetryTaskStatus.WAITING.getCode());
+
+        recalculateActiveDedupKey(persisted);
+        persisted.setRetryNum(2);
+
+        recalculateActiveDedupKey(persisted);
 
         assertEquals(1, taskDao.update(persisted));
 
@@ -398,6 +585,8 @@ public class TaskMapperConsistencyTest {
         RetryTaskDO task = new RetryTaskDO();
         task.setTaskCode("orders");
         task.setUniqueKey("business-1");
+
+        recalculateActiveDedupKey(task);
         task.setTaskDesc("order retry");
         task.setShardingKey(1L);
         task.setStatus(status);
@@ -407,9 +596,16 @@ public class TaskMapperConsistencyTest {
         task.setIntervalSecond(10);
         task.setDelaySecond(1);
         task.setNextPlanTimeStrategy(1);
+        recalculateActiveDedupKey(task);
         return task;
     }
 
+    private void recalculateActiveDedupKey(RetryTaskDO task) {
+        task.setActiveDedupKey(ActiveDedupKeys.encode(ActiveDedupKeys.ofPersisted(
+                ActiveDedupKeys.truncateTaskCode(task.getTaskCode()),
+                ActiveDedupKeys.truncateUniqueKey(task.getUniqueKey()),
+                task.getStatus(), task.getRetryNum())));
+    }
     private com.smart.retry.web.dto.task.TaskCreateRequest createRequest() {
         com.smart.retry.web.dto.task.TaskCreateRequest request = new com.smart.retry.web.dto.task.TaskCreateRequest();
         request.setTaskCode("orders");
@@ -430,7 +626,8 @@ public class TaskMapperConsistencyTest {
              ResultSet resultSet = statement.executeQuery(
                      "SELECT active_dedup_key FROM retry_task WHERE id = " + id)) {
             assertTrue(resultSet.next());
-            return resultSet.getString(1);
+            byte[] key = resultSet.getBytes(1);
+            return key == null ? null : new String(key, StandardCharsets.UTF_8);
         }
     }
 }

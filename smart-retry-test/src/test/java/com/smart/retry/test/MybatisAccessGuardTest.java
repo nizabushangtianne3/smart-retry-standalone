@@ -49,9 +49,9 @@ public class MybatisAccessGuardTest {
 
         RetryTaskDO passed = captor.getValue();
         assertEquals("id 应正确传播", Long.valueOf(123L), passed.getId());
-        assertEquals("status 应正确传播", 2, passed.getStatus());
+        assertEquals("status 应正确传播", Integer.valueOf(2), passed.getStatus());
         assertEquals("executor 应正确传播", "ip-a", passed.getExecutor());
-        assertEquals("retryNum 应正确传播", 0, passed.getRetryNum());
+        assertEquals("retryNum 应正确传播", Integer.valueOf(0), passed.getRetryNum());
         assertEquals("nextPlanTime 应正确传播", nextPlanTime, passed.getNextPlanTime());
         assertEquals("attribute 应正确传播", "err", passed.getAttribute());
     }
@@ -84,7 +84,7 @@ public class MybatisAccessGuardTest {
         RetryTaskDO passed = captor.getValue();
         assertEquals("id 应正确传播", Long.valueOf(456L), passed.getId());
         assertEquals("executor 应正确传播", "ip-a", passed.getExecutor());
-        assertEquals("retryNum（扣减前）应正确传播", 3, passed.getRetryNum());
+        assertEquals("retryNum（扣减前）应正确传播", Integer.valueOf(3), passed.getRetryNum());
         assertEquals("attribute 应正确传播", "taskObject is null", passed.getAttribute());
     }
 

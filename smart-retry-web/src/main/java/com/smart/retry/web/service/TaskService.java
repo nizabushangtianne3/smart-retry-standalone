@@ -3,6 +3,7 @@ package com.smart.retry.web.service;
 import com.google.gson.Gson;
 import com.google.gson.JsonParser;
 import com.smart.retry.common.constant.RetryTaskStatus;
+import com.smart.retry.common.utils.ActiveDedupKeys;
 import com.smart.retry.web.dao.RetryShardingDao;
 import com.smart.retry.web.dao.RetryTaskDao;
 import com.smart.retry.web.entity.RetryShardingDO;
@@ -100,17 +101,13 @@ public class TaskService {
     @Transactional(rollbackFor = Exception.class)
     public Long createTask(TaskCreateRequest request) {
         validateCreateRequest(request);
-        validateSharding(request.getShardingKey());
         // 校验JSON格式
         validateJson(request.getParam());
         
         // 创建任务对象
         RetryTaskDO taskDO = new RetryTaskDO();
         taskDO.setTaskCode(request.getTaskCode());
-        if (request.getUniqueKey() != null) {
-            String uniqueKey = request.getUniqueKey().trim();
-            taskDO.setUniqueKey(uniqueKey.isEmpty() ? null : uniqueKey);
-        }
+        taskDO.setUniqueKey(ActiveDedupKeys.normalizeUniqueKey(request.getUniqueKey()));
         taskDO.setTaskDesc(request.getTaskDesc());
         taskDO.setRetryNum(request.getRetryNum());
         taskDO.setOriginRetryNum(request.getRetryNum()); // 默认和retryNum一样
@@ -126,6 +123,27 @@ public class TaskService {
         Calendar calendar = Calendar.getInstance();
         calendar.add(Calendar.SECOND, request.getDelaySecond());
         taskDO.setNextPlanTime(calendar.getTime());
+
+        if (taskDO.getUniqueKey() != null) {
+            RetryTaskQuery query = new RetryTaskQuery();
+            query.setTaskCode(taskDO.getTaskCode());
+            query.setUniqueKey(taskDO.getUniqueKey());
+            query.setActiveDedupKey(ActiveDedupKeys.encode(
+                    ActiveDedupKeys.of(taskDO.getTaskCode(), taskDO.getUniqueKey())));
+            query.setLegacyActiveDedupKey(ActiveDedupKeys.encode(
+                    ActiveDedupKeys.legacyOf(taskDO.getTaskCode(), taskDO.getUniqueKey())));
+            query.setLimit(1);
+            List<RetryTaskDO> existingTasks = retryTaskDao.selectByQuery(query);
+            if (!existingTasks.isEmpty()) {
+                return existingTasks.get(0).getId();
+            }
+        }
+        taskDO.setActiveDedupKey(ActiveDedupKeys.encode(ActiveDedupKeys.ofPersisted(
+                ActiveDedupKeys.truncateTaskCode(taskDO.getTaskCode()),
+                ActiveDedupKeys.truncateUniqueKey(taskDO.getUniqueKey()),
+                taskDO.getStatus(), taskDO.getRetryNum())));
+        
+        validateSharding(request.getShardingKey());
         
         // 插入数据库
         try {
@@ -222,6 +240,11 @@ public class TaskService {
             throw new BusinessException(400, "待执行任务必须保留至少一次重试次数");
         }
         
+        taskDO.setActiveDedupKey(ActiveDedupKeys.encode(ActiveDedupKeys.ofPersisted(
+                ActiveDedupKeys.truncateTaskCode(taskDO.getTaskCode()),
+                ActiveDedupKeys.truncateUniqueKey(taskDO.getUniqueKey()),
+                taskDO.getStatus(), taskDO.getRetryNum())));
+        
         int updated;
         try {
             updated = retryTaskDao.updateIfUnchanged(taskDO, expectedStatus, expectedRetryNum);
@@ -313,6 +336,15 @@ public class TaskService {
     }
 
     private void validateCreateRequest(TaskCreateRequest request) {
+        if (request.getTaskCode() == null || request.getTaskCode().isBlank()
+                || ActiveDedupKeys.codePointLength(request.getTaskCode())
+                > ActiveDedupKeys.MAX_TASK_CODE_LENGTH) {
+            throw new BusinessException(400, "taskCode长度必须为1到128个字符");
+        }
+        if (ActiveDedupKeys.codePointLength(ActiveDedupKeys.normalizeUniqueKey(request.getUniqueKey()))
+                > ActiveDedupKeys.MAX_UNIQUE_KEY_LENGTH) {
+            throw new BusinessException(400, "uniqueKey长度不能超过64个字符");
+        }
         if (request.getRetryNum() == null || request.getRetryNum() < 1 || request.getRetryNum() > 100) {
             throw new BusinessException(400, "重试次数必须在1到100之间");
         }

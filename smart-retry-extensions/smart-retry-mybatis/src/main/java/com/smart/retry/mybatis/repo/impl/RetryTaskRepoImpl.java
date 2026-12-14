@@ -5,6 +5,7 @@ import com.smart.retry.common.constant.RetryTaskStatus;
 import com.smart.retry.common.exception.DuplicateActiveRetryTaskException;
 import com.smart.retry.common.exception.RetryException;
 import com.smart.retry.common.utils.IpUtils;
+import com.smart.retry.common.utils.ActiveDedupKeys;
 import com.smart.retry.core.ShardingContextHolder;
 import com.smart.retry.mybatis.dao.RetryTaskDao;
 import com.smart.retry.mybatis.entity.RetryTaskDO;
@@ -37,36 +38,60 @@ public class RetryTaskRepoImpl implements RetryTaskRepo {
 
     @Override
     public long saveRetryTask(RetryTaskDO retryTask) {
-        String uniqueKey = retryTask.getUniqueKey();
+        String uniqueKey = ActiveDedupKeys.normalizeUniqueKey(retryTask.getUniqueKey());
+        retryTask.setActiveDedupKey(ActiveDedupKeys.encode(ActiveDedupKeys.ofPersisted(
+                ActiveDedupKeys.truncateTaskCode(retryTask.getTaskCode()),
+                ActiveDedupKeys.truncateUniqueKey(uniqueKey),
+                retryTask.getStatus(), retryTask.getRetryNum())));
+        retryTask.setUniqueKey(uniqueKey);
         String taskCode = retryTask.getTaskCode();
-        if (taskCode == null || taskCode.isEmpty() || taskCode.length() > 128) {
+        validateBusinessKeys(taskCode, uniqueKey);
+        RetryTaskDO existingTask = findExistingActiveTask(taskCode, uniqueKey);
+        if (existingTask != null) {
+            BeanUtils.copyProperties(existingTask, retryTask);
+            return existingTask.getId();
+        }
+        retryTask.setShardingKey(ShardingContextHolder.getRandomShardingIndex());
+        retryTask.setOriginRetryNum(retryTask.getRetryNum());
+        retryTask.setCreator(IpUtils.getIp());
+        insertTask(retryTask, uniqueKey);
+        return retryTask.getId();
+    }
+
+    private void validateBusinessKeys(String taskCode, String uniqueKey) {
+        if (taskCode == null || !ActiveDedupKeys.hasActiveBusinessKey(taskCode)
+                || ActiveDedupKeys.codePointLength(taskCode) > ActiveDedupKeys.MAX_TASK_CODE_LENGTH) {
             throw new RetryException("taskCode must contain 1 to 128 characters");
         }
-        if (uniqueKey != null && uniqueKey.length() > 64) {
+        if (uniqueKey != null
+                && ActiveDedupKeys.codePointLength(uniqueKey) > ActiveDedupKeys.MAX_UNIQUE_KEY_LENGTH) {
             throw new RetryException("uniqueKey must contain at most 64 characters");
         }
+    }
+
+    private RetryTaskDO findExistingActiveTask(String taskCode, String uniqueKey) {
+        if (uniqueKey == null) {
+            return null;
+        }
         RetryTaskQuery retryTaskQuery = new RetryTaskQuery();
-        retryTaskQuery.setActiveDedupKey(uniqueKey == null
-                ? null : taskCode + ":" + uniqueKey);
-        retryTask.setShardingKey(ShardingContextHolder.getRandomShardingIndex());
+        retryTaskQuery.setActiveDedupKey(ActiveDedupKeys.encode(ActiveDedupKeys.of(taskCode, uniqueKey)));
+        retryTaskQuery.setLegacyActiveDedupKey(
+                ActiveDedupKeys.encode(ActiveDedupKeys.legacyOf(taskCode, uniqueKey)));
+        retryTaskQuery.setTaskCode(taskCode);
+        retryTaskQuery.setUniqueKey(uniqueKey);
         retryTaskQuery.setLimit(1);
-        // SQL 的 NULL 不等于自身，NULL unique_key 没有可识别的业务幂等语义。
-        // 必须跳过复用查询，否则 MyBatis 不生成 unique_key 条件，可能复用任意活动任务。
-        List<RetryTaskDO> retryTaskList = uniqueKey == null
-                ? Lists.newArrayList()
-                : retryTaskDao.selectByQuery(retryTaskQuery);
+        List<RetryTaskDO> retryTaskList = retryTaskDao.selectByQuery(retryTaskQuery);
         if (retryTaskList.size() > 0) {
             RetryTaskDO existingTask = retryTaskList.get(0);
             Long existingTaskId = existingTask.getId();
-            BeanUtils.copyProperties(existingTask, retryTask);
             logger.info("[RetryTaskRepoImpl-saveRetryTask] uniqueKey:{} already exists, reuse taskId:{}",
                     uniqueKey, existingTaskId);
-            return existingTaskId;
+            return existingTask;
         }
-        //long nextTime = System.currentTimeMillis() + retryTask.getDelaySecond() * 1000;
-        //retryTask.setNextPlanTime(new Date(nextTime));
-        retryTask.setOriginRetryNum(retryTask.getRetryNum());
-        retryTask.setCreator(IpUtils.getIp());
+        return null;
+    }
+
+    private void insertTask(RetryTaskDO retryTask, String uniqueKey) {
         try {
             retryTaskDao.insert(retryTask);
         } catch (RuntimeException exception) {
@@ -76,7 +101,6 @@ public class RetryTaskRepoImpl implements RetryTaskRepo {
             }
             throw exception;
         }
-        return retryTask.getId();
     }
 
     private boolean isUniqueConstraintViolation(Throwable exception) {
@@ -109,9 +133,49 @@ public class RetryTaskRepoImpl implements RetryTaskRepo {
             return 0;
         }
 
-        // 通用更新不是 CAS 路径；先补齐完整快照，避免缺省 primitive 字段把活动键误算为终态。
-        BeanUtils.copyProperties(retryTask, oldTask);
+        // 通用更新不是 CAS 路径；先按可空包装字段合并，避免未提供的字段清空数据库快照。
+        oldTask.setTaskDesc(mergeValue(retryTask.getTaskDesc(), oldTask.getTaskDesc()));
+        oldTask.setTaskCode(mergeValue(retryTask.getTaskCode(), oldTask.getTaskCode()));
+        oldTask.setParameters(mergeValue(retryTask.getParameters(), oldTask.getParameters()));
+        oldTask.setAttribute(mergeValue(retryTask.getAttribute(), oldTask.getAttribute()));
+        // uniqueKey 是可空字段：空串（或全 ASCII 空白）表达显式解除去重，null 表示未提供。
+        oldTask.setUniqueKey(retryTask.getUniqueKey() == null ? oldTask.getUniqueKey()
+                : ActiveDedupKeys.normalizeUniqueKey(retryTask.getUniqueKey()));
+        oldTask.setShardingKey(mergeValue(retryTask.getShardingKey(), oldTask.getShardingKey()));
+        oldTask.setMaxExecuteTime(mergeValue(retryTask.getMaxExecuteTime(), oldTask.getMaxExecuteTime()));
+        oldTask.setNextPlanTime(mergeValue(retryTask.getNextPlanTime(), oldTask.getNextPlanTime()));
+        oldTask.setCreator(mergeValue(retryTask.getCreator(), oldTask.getCreator()));
+        oldTask.setExecutor(mergeValue(retryTask.getExecutor(), oldTask.getExecutor()));
+        oldTask.setCurrentLogId(mergeValue(retryTask.getCurrentLogId(), oldTask.getCurrentLogId()));
+        oldTask.setStatus(mergeValue(retryTask.getStatus(), oldTask.getStatus()));
+        oldTask.setIntervalSecond(mergeValue(retryTask.getIntervalSecond(), oldTask.getIntervalSecond()));
+        oldTask.setDelaySecond(mergeValue(retryTask.getDelaySecond(), oldTask.getDelaySecond()));
+        oldTask.setRetryNum(mergeValue(retryTask.getRetryNum(), oldTask.getRetryNum()));
+        oldTask.setOriginRetryNum(mergeValue(retryTask.getOriginRetryNum(), oldTask.getOriginRetryNum()));
+        // 活动键由合并后的业务键与状态重新推导，避免调用方传入陈旧键覆盖数据库快照。
+        oldTask.setActiveDedupKey(ActiveDedupKeys.encode(ActiveDedupKeys.ofPersisted(
+                ActiveDedupKeys.truncateTaskCode(oldTask.getTaskCode()),
+                ActiveDedupKeys.truncateUniqueKey(oldTask.getUniqueKey()),
+                oldTask.getStatus(), oldTask.getRetryNum())));
+        oldTask.setNextPlanTimeStrategy(
+                mergeValue(retryTask.getNextPlanTimeStrategy(), oldTask.getNextPlanTimeStrategy()));
         return retryTaskDao.update(oldTask);
+    }
+
+    private static Integer mergeValue(Integer provided, Integer persisted) {
+        return provided == null ? persisted : provided;
+    }
+
+    private static String mergeValue(String provided, String persisted) {
+        return provided == null ? persisted : provided;
+    }
+
+    private static Date mergeValue(Date provided, Date persisted) {
+        return provided == null ? persisted : provided;
+    }
+
+    private static Long mergeValue(Long provided, Long persisted) {
+        return provided == null ? persisted : provided;
     }
 
     @Override

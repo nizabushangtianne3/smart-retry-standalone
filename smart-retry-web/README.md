@@ -82,7 +82,7 @@ Smart Retry 管理系统是一个基于 Spring Boot + Vue3 的重试任务管理
    # 必须通过环境变量提供密码；不要将真实密码写入 application.yml、脚本或命令历史。
    export SMART_RETRY_WEB_SECURITY_USERNAME='admin'
    export SMART_RETRY_WEB_SECURITY_PASSWORD='<由密码管理器生成的独立强密码>'
-   java -jar target/smart-retry-web-1.0.3.jar
+   java -jar target/smart-retry-web-1.0.4.jar
    ```
 
    或在IDE中直接运行 `com.smart.retry.Main` 类

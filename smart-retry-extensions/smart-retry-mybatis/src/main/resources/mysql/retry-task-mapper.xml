@@ -23,7 +23,7 @@
         <result column="parameters" jdbcType="LONGVARCHAR" property="parameters"/>
         <result column="current_log_id" jdbcType="BIGINT" property="currentLogId"/>
         <result column="unique_key" jdbcType="VARCHAR" property="uniqueKey"/>
-        <result column="active_dedup_key" jdbcType="VARCHAR" property="activeDedupKey"/>
+        <result column="active_dedup_key" jdbcType="VARBINARY" property="activeDedupKey"/>
     </resultMap>
     <sql id="base_columns">
         id,
@@ -116,7 +116,8 @@
                 and unique_key = #{uniqueKey}
             </if>
             <if test="activeDedupKey!=null">
-                and active_dedup_key = #{activeDedupKey}
+                and (active_dedup_key = #{activeDedupKey,jdbcType=VARBINARY}
+                    or active_dedup_key = #{legacyActiveDedupKey,jdbcType=VARBINARY})
             </if>
             <if test="executor!=null">
                 AND executor = #{executor}
@@ -144,11 +145,7 @@
                 #{attribute,jdbcType=LONGVARCHAR}, #{parameters,jdbcType=LONGVARCHAR},
                 #{originRetryNum},  #{currentLogId}
                    , #{creator}, #{executor},#{nextPlanTimeStrategy},#{uniqueKey},
-                CASE WHEN (#{status,jdbcType=TINYINT} = 0 OR #{status,jdbcType=TINYINT} = 1
-                      OR (#{status,jdbcType=TINYINT} = 3 AND #{retryNum,jdbcType=INTEGER} > 0))
-                    AND #{uniqueKey,jdbcType=VARCHAR} IS NOT NULL
-                    THEN CONCAT(LEFT(#{taskCode,jdbcType=VARCHAR}, 128), ':', LEFT(#{uniqueKey,jdbcType=VARCHAR}, 64))
-                    ELSE NULL END, #{maxExecuteTime,jdbcType=INTEGER})
+                #{activeDedupKey,jdbcType=VARBINARY}, #{maxExecuteTime,jdbcType=INTEGER})
     </insert>
     <select id="selectById" parameterType="java.lang.Long" resultMap="BaseResultMap">
         SELECT
@@ -230,13 +227,7 @@
                     max_execute_time = #{maxExecuteTime},
                 </if>
                 unique_key = #{uniqueKey,jdbcType=VARCHAR},
-                active_dedup_key = CASE WHEN (#{status,jdbcType=TINYINT} = 0
-                    OR #{status,jdbcType=TINYINT} = 1
-                    OR (#{status,jdbcType=TINYINT} = 3 AND #{retryNum,jdbcType=INTEGER} > 0))
-                    AND #{uniqueKey,jdbcType=VARCHAR} IS NOT NULL
-                    AND #{taskCode,jdbcType=VARCHAR} IS NOT NULL
-                    THEN CONCAT(LEFT(#{taskCode,jdbcType=VARCHAR}, 128), ':',
-                        LEFT(#{uniqueKey,jdbcType=VARCHAR}, 64)) ELSE NULL END,
+                active_dedup_key = #{activeDedupKey,jdbcType=VARBINARY},
             </trim>
         </set>
         where id = #{id,jdbcType=BIGINT}
@@ -250,7 +241,8 @@
         update retry_task
         set status = 1,
             retry_num = retry_num - 1,
-            active_dedup_key = CONCAT(LEFT(task_code, 128), ':', LEFT(unique_key, 64)),
+            active_dedup_key = active_dedup_key,
+            
             executor = #{executor,jdbcType=VARCHAR},
             next_plan_time = #{nextPlanTime,jdbcType=TIMESTAMP},
             gmt_modified = CURRENT_TIMESTAMP
@@ -276,8 +268,9 @@
     <update id="markTerminal" parameterType="com.smart.retry.mybatis.entity.RetryTaskDO">
         update retry_task
         set status = #{status,jdbcType=TINYINT},
-            active_dedup_key = CASE WHEN #{status,jdbcType=TINYINT} = 3 AND #{retryNum} > 0
-                THEN CONCAT(LEFT(task_code, 128), ':', LEFT(unique_key, 64)) ELSE NULL END,
+            active_dedup_key = CASE WHEN #{status,jdbcType=TINYINT} = 3 AND #{retryNum,jdbcType=INTEGER} > 0
+                THEN active_dedup_key ELSE NULL END,
+            
             next_plan_time = #{nextPlanTime,jdbcType=TIMESTAMP},
             gmt_modified = CURRENT_TIMESTAMP
             <if test="attribute != null">
@@ -296,7 +289,8 @@
         set status = 3,
             retry_num = retry_num - 1,
             active_dedup_key = CASE WHEN retry_num - 1 > 0
-                THEN CONCAT(LEFT(task_code, 128), ':', LEFT(unique_key, 64)) ELSE NULL END,
+                THEN active_dedup_key ELSE NULL END,
+            
             executor = #{executor,jdbcType=VARCHAR},
             <if test="attribute != null">
                 attribute = #{attribute,jdbcType=LONGVARCHAR},
@@ -332,7 +326,8 @@
         set status = 0,
             retry_num = retry_num + 1,
             origin_retry_num = COALESCE(origin_retry_num, retry_num) + 1,
-            active_dedup_key = CONCAT(LEFT(task_code, 128), ':', LEFT(unique_key, 64)),
+            active_dedup_key = active_dedup_key,
+            
             executor = NULL,
             next_plan_time = CURRENT_TIMESTAMP,
             gmt_modified = CURRENT_TIMESTAMP

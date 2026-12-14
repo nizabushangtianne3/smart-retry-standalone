@@ -78,23 +78,55 @@ class DatabaseMapperConfigurationTest {
     }
 
     @Test
-    void oracleActiveDedupKeyRequiresTaskCodeAndUniqueKey() throws IOException {
-        String mapper = mapperText("oracle", "retry-task-mapper.xml");
-        String insert = mapper.substring(mapper.indexOf("<insert id=\"insert\""),
-                mapper.indexOf("</insert>", mapper.indexOf("<insert id=\"insert\"")));
-        String update = mapper.substring(mapper.indexOf("<update id=\"update\""),
-                mapper.indexOf("</update>", mapper.indexOf("<update id=\"update\"")));
+    void everyDatabaseBindsActivityKeyAsParameter() throws IOException {
+        for (String database : new String[]{"mysql", "postgresql", "oracle"}) {
+            String mapper = mapperText(database, "retry-task-mapper.xml");
+            String insert = mapper.substring(mapper.indexOf("<insert id=\"insert\""),
+                    mapper.indexOf("</insert>", mapper.indexOf("<insert id=\"insert\"")));
+            String update = mapper.substring(mapper.indexOf("<update id=\"update\""),
+                    mapper.indexOf("</update>", mapper.indexOf("<update id=\"update\"")));
 
-        assertTrue(insert.contains("#{taskCode,jdbcType=VARCHAR} IS NOT NULL"),
-                "Oracle 插入活动去重键缺少 taskCode 非空守卫");
-        assertTrue(update.contains("#{taskCode,jdbcType=VARCHAR} IS NOT NULL"),
-                "Oracle 泛更新活动去重键缺少 taskCode 非空守卫");
-        assertTrue(insert.contains("#{uniqueKey,jdbcType=VARCHAR} IS NOT NULL"),
-                "Oracle 插入活动去重键缺少 uniqueKey 非空守卫");
-        assertTrue(update.contains("#{uniqueKey,jdbcType=VARCHAR} IS NOT NULL"),
-                "Oracle 泛更新活动去重键缺少 uniqueKey 非空守卫");
+            assertTrue(insert.contains("#{activeDedupKey,jdbcType=VARBINARY}"),
+                    () -> database + " 插入必须绑定 Java 侧计算的活动去重键");
+            assertTrue(update.contains("#{activeDedupKey,jdbcType=VARBINARY}"),
+                    () -> database + " 泛更新必须绑定 Java 侧计算的活动去重键");
+            assertFalse(insert.contains("USING utf8mb4"), () -> database + " 不得在 SQL 内做字符集转换");
+            assertFalse(update.contains("USING utf8mb4"), () -> database + " 不得在 SQL 内做字符集转换");
+        }
     }
 
+    @Test
+    void terminalTransitionsConditionallyRetainActivityKey() throws IOException {
+        for (String database : new String[]{"mysql", "postgresql", "oracle"}) {
+            String mapper = mapperText(database, "retry-task-mapper.xml");
+            String markTerminal = mapper.substring(mapper.indexOf("<update id=\"markTerminal\""),
+                    mapper.indexOf("</update>", mapper.indexOf("<update id=\"markTerminal\"")));
+            assertTrue(markTerminal.contains("active_dedup_key = CASE WHEN"),
+                    () -> database + " 终态写入必须按剩余次数决定是否保留活动去重键");
+            assertFalse(markTerminal.contains("#{activeDedupKey,"),
+                    () -> database + " 终态写入不得绑定调用方活动去重键");
+        }
+    }
+
+    @Test
+    void disableInvalidTaskClearsActivityKey() throws IOException {
+        for (String database : new String[]{"mysql", "postgresql", "oracle"}) {
+            String mapper = mapperText(database, "retry-task-mapper.xml");
+            String disable = mapper.substring(mapper.indexOf("<update id=\"disableInvalidTask\""),
+                    mapper.indexOf("</update>", mapper.indexOf("<update id=\"disableInvalidTask\"")));
+            assertTrue(disable.contains("active_dedup_key = NULL"),
+                    () -> database + " 停用任务必须清空活动去重键");
+        }
+    }
+
+    @Test
+    void claimAndRevivePreserveActivityKey() throws IOException {
+        for (String database : new String[]{"mysql", "postgresql", "oracle"}) {
+            String mapper = mapperText(database, "retry-task-mapper.xml");
+            assertTrue(mapper.contains("active_dedup_key = active_dedup_key"),
+                    () -> database + " 认领与复活必须保留已有活动去重键");
+        }
+    }
     private String mapperText(String database, String mapper) throws IOException {
         Path source = Path.of("src", "main", "resources", database, mapper);
         if (Files.exists(source)) {

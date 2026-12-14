@@ -28,6 +28,8 @@ public class RetryTaskQuery {
     private Integer maxOriginRetryNum;
     private String creator;
     private String uniqueKey;
+    private byte[] activeDedupKey;
+    private byte[] legacyActiveDedupKey;
     private String executor;
     
     // 创建时间范围
@@ -196,6 +198,22 @@ public class RetryTaskQuery {
 
     public void setUniqueKey(String uniqueKey) {
         this.uniqueKey = uniqueKey;
+    }
+
+    public byte[] getActiveDedupKey() {
+        return activeDedupKey;
+    }
+
+    public void setActiveDedupKey(byte[] activeDedupKey) {
+        this.activeDedupKey = activeDedupKey;
+    }
+
+    public byte[] getLegacyActiveDedupKey() {
+        return legacyActiveDedupKey;
+    }
+
+    public void setLegacyActiveDedupKey(byte[] legacyActiveDedupKey) {
+        this.legacyActiveDedupKey = legacyActiveDedupKey;
     }
 
     public String getExecutor() {

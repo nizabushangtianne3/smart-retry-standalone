@@ -17,7 +17,6 @@ import lombok.EqualsAndHashCode;
 public class TaskCreateRequest extends PageRequest {
     
     @NotBlank(message = "taskCode不能为空")
-    @Size(max = 128, message = "taskCode长度不能超过128")
     private String taskCode;
     
     @NotBlank(message = "taskDesc不能为空")
@@ -40,8 +39,7 @@ public class TaskCreateRequest extends PageRequest {
     @NotBlank(message = "param不能为空")
     private String param;
 
-    /** 可选；填写后同一 taskCode 下只允许一个活动任务。 */
-    @Size(max = 64, message = "uniqueKey长度不能超过64")
+    /** 可选；填写后同一 taskCode 下只允许一个活动任务。服务层按 Unicode 字符数校验。 */
     private String uniqueKey;
     
     @NotNull(message = "shardingKey不能为空")

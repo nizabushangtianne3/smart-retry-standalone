@@ -1,6 +1,7 @@
 package com.smart.retry.mybatis;
 
 import com.smart.retry.common.constant.RetryTaskStatus;
+import com.smart.retry.common.utils.ActiveDedupKeys;
 import com.smart.retry.common.exception.DuplicateActiveRetryTaskException;
 import com.smart.retry.common.exception.RetryException;
 import com.smart.retry.core.ShardingContextHolder;
@@ -15,11 +16,13 @@ import org.junit.jupiter.api.Test;
 import java.sql.SQLException;
 import java.util.Collections;
 import java.util.Date;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -64,9 +67,8 @@ class RetryTaskRepoImplTest {
 
         assertEquals(41L, taskId);
         assertEquals(0, insertCount.get());
-        assertNull(capturedQuery.get().getTaskCode());
-        assertNull(capturedQuery.get().getUniqueKey());
-        assertEquals("task-code:unique-key", capturedQuery.get().getActiveDedupKey());
+        assertEquals("task-code", capturedQuery.get().getTaskCode());
+        assertEquals("unique-key", capturedQuery.get().getUniqueKey());
         assertNull(capturedQuery.get().getStatusList());
         assertEquals(41L, requestedTask.getId());
         assertEquals(RetryTaskStatus.RUNNING.getCode(), requestedTask.getStatus());
@@ -92,7 +94,7 @@ class RetryTaskRepoImplTest {
 
         assertEquals(41L, taskId);
         assertEquals(0, insertCount.get());
-        assertEquals("task-code:unique-key", capturedQuery.get().getActiveDedupKey());
+        assertArrayEquals(ActiveDedupKeys.encode(ActiveDedupKeys.of("task-code", "unique-key")), capturedQuery.get().getActiveDedupKey());
     }
 
     @Test
@@ -264,9 +266,14 @@ class RetryTaskRepoImplTest {
         task.setUniqueKey("unique-key");
         task.setRetryNum(3);
         task.setStatus(RetryTaskStatus.WAITING.getCode());
+        task.setActiveDedupKey(ActiveDedupKeys.encode(
+                ActiveDedupKeys.of(task.getTaskCode(), task.getUniqueKey())));
         return task;
     }
 
+    private static boolean hashMatches(byte[] queryKey, byte[] taskKey) {
+        return taskKey != null && Arrays.equals(queryKey, taskKey);
+    }
     private static String repeat(char character, int count) {
         char[] characters = new char[count];
         java.util.Arrays.fill(characters, character);
@@ -286,11 +293,8 @@ class RetryTaskRepoImplTest {
         public List<RetryTaskDO> selectByQuery(RetryTaskQuery retryTaskQuery) {
             if (retryTaskQuery.getActiveDedupKey() != null) {
                 return existingTasks.stream()
-                        .filter(task -> retryTaskQuery.getActiveDedupKey().equals(
-                                task.getTaskCode() + ":" + task.getUniqueKey())
-                                && (task.getStatus() == RetryTaskStatus.WAITING.getCode()
-                                || task.getStatus() == RetryTaskStatus.RUNNING.getCode()
-                                || (task.getStatus() == RetryTaskStatus.FAIL.getCode() && task.getRetryNum() > 0)))
+                        .filter(task -> ActiveDedupKeys.isActive(task.getStatus(), task.getRetryNum())
+                                && hashMatches(retryTaskQuery.getActiveDedupKey(), task.getActiveDedupKey()))
                         .collect(Collectors.toList());
             }
             return existingTasks.stream()
