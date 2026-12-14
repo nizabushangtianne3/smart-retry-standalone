@@ -60,10 +60,13 @@ public interface RetryTaskDao {
 
     /**
      * 条件化复活死信任务（乐观锁 CAS 守卫）。
-     * 守卫：status = 1 且 gmt_modified < #{deadTaskTime}。
+     * 守卫：status = 1 且 gmt_modified 距数据库当前时间已超过 timeoutSeconds。
+     *
+     * <p>deadTaskTime 不直接进入 SQL：它只在应用侧由调用方换算成 timeoutSeconds，
+     * 再交给数据库时钟做阈值判断，避免 JVM 与数据库时钟偏差造成误复活。
      *
      * @param id           任务 ID
-     * @param deadTaskTime 超时判定时间点
+     * @param deadTaskTime 超时判定时间点（仅参与调用方侧的 timeoutSeconds 换算，不入 SQL）
      * @return 受影响行数：1=复活成功，0=任务已终态/已被其他实例复活
      */
     int reviveTask(@Param("id") Long id, @Param("deadTaskTime") Date deadTaskTime,

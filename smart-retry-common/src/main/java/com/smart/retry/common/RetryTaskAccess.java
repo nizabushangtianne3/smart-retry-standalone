@@ -155,7 +155,8 @@ public interface RetryTaskAccess {
     /**
      * 条件化复活死信任务（乐观锁 CAS 守卫）。
      *
-     * <p>仅当任务仍为 RUNNING(1) 且 {@code gmt_modified < deadTaskTime}（确认超时）时，
+     * <p>仅当任务仍为 RUNNING(1) 且 {@code gmt_modified} 距数据库当前时间已超过由
+     * {@code deadTaskTime} 换算出的超时秒数（确认超时）时，
      * 原子地将任务置为 WAITING(0)、{@code retry_num + 1}、清空 executor，
      * 并将 {@code next_plan_time} 重置为当前时间，避免沿用已过期计划反复补执行。
      * {@code origin_retry_num} 同步 +1，保持已消耗次数和动态退避进度不变。
@@ -163,7 +164,8 @@ public interface RetryTaskAccess {
      * 防止复活已终态任务，或覆盖认领方在超时窗口内刚写入的终态（先查后改的 TOCTOU）。
      *
      * @param id           任务 ID
-     * @param deadTaskTime 超时判定时间点（通常为 now - maxExecuteTime）
+     * @param deadTaskTime 超时判定时间点（通常为 now - maxExecuteTime）；
+     *                      实现侧会换算成超时秒数再交给数据库时钟比较，本方法不会把该时间点直接写入 SQL
      * @return 受影响行数：1=复活成功，0=任务已终态/已被其他实例复活
      */
     int reviveDeadRetryTask(Long id, Date deadTaskTime);

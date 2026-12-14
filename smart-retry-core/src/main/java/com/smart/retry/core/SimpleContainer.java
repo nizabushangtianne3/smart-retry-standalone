@@ -617,7 +617,8 @@ public class SimpleContainer implements RetryContainer {
                     for (RetryTask retryTask : allRetryTask) {
 
                         // 条件化复活（乐观锁 CAS 守卫）：仅当任务仍为 RUNNING(1) 且
-                        // gmt_modified < deadTaskTime（确认超时）时才被复活，
+                        // 距数据库当前时间已超过由 deadTaskTime 换算出的超时秒数
+                        // （确认超时）时才被复活，
                         // 防止复活已终态任务，或覆盖认领方在超时窗口内刚写入的终态。
                         int revived = reviveDeadTask(retryTask, deadTaskTime);
                         if (revived != 1) {

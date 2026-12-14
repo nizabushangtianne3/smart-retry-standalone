@@ -172,11 +172,6 @@
         WHERE
         <include refid="baseSelectSql"/>
     </select>
-    <delete id="deleteByPrimaryKey" parameterType="java.lang.Long">
-        delete
-        from retry_task
-        where id = #{id}
-    </delete>
     <update id="update" parameterType="com.smart.retry.mybatis.entity.RetryTaskDO">
         update retry_task
         <set>
@@ -317,7 +312,8 @@
     </update>
 
     <!-- 条件化复活死信任务（乐观锁 CAS 守卫）。
-         仅当任务仍为 RUNNING(1) 且 gmt_modified < deadTaskTime（确认超时）时，
+         仅当任务仍为 RUNNING(1)、且 gmt_modified 距数据库当前时间已超过 timeoutSeconds
+         （确认超时）时，
          原子置为 WAITING(0)、retry_num +1 并清空 executor。
          origin_retry_num 同步 +1，保持已消耗次数和动态退避进度不变。
          防止复活已终态任务，或覆盖认领方在超时窗口内刚写入的终态。 -->
@@ -358,39 +354,6 @@
             LIMIT  #{limitRows}
         ) AS subquery ON rt.id = subquery.id
     </delete>
-
-    <!-- 统计任务状态分布 -->
-    <select id="countTaskStatusDistribution" resultType="java.util.HashMap">
-        SELECT status, COUNT(*) as count
-        FROM retry_task
-        GROUP BY status
-    </select>
-
-    <!-- 统计各任务类型积压量 -->
-    <select id="countTaskBacklogByType" resultType="java.util.HashMap">
-        SELECT task_code AS taskCode, COUNT(*) as count
-        FROM retry_task
-        WHERE status = 0
-        GROUP BY task_code
-    </select>
-
-    <!-- 获取死信任务趋势（最近24小时） -->
-    <select id="getDeadLetterTrend" resultType="java.util.HashMap">
-        SELECT DATE_FORMAT(gmt_create, '%Y-%m-%d %H:00:00') AS timePoint, COUNT(*) as count
-        FROM retry_task
-        WHERE status = 3
-        AND gmt_create &gt; DATE_SUB(NOW(), INTERVAL #{hours} HOUR)
-        GROUP BY DATE_FORMAT(gmt_create, '%Y-%m-%d %H:00:00')
-        ORDER BY timePoint
-    </select>
-
-    <!-- 统计任务处理速率（最近N分钟） -->
-    <select id="getTaskProcessRate" resultType="java.lang.Double">
-        SELECT COUNT(*) / #{minutes} as rate
-        FROM retry_task
-        WHERE status IN (2, 3)
-        AND gmt_modified &gt; DATE_SUB(NOW(), INTERVAL #{minutes} MINUTE)
-    </select>
 
     <!-- 批量删除任务 -->
     <delete id="batchDeleteByIds">

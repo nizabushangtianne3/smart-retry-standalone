@@ -71,10 +71,11 @@ public interface RetryTaskRepo {
     /**
      * 条件化复活死信任务（乐观锁 CAS 守卫）。
      *
-     * <p>单条原子 UPDATE，禁止先查后改。守卫：status = 1 且 gmt_modified < deadTaskTime。
+     * <p>单条原子 UPDATE，禁止先查后改。守卫：status = 1，且 gmt_modified 距数据库当前时间
+     * 已超过由 deadTaskTime 换算出的超时秒数（避免 JVM 与数据库时钟偏差造成误复活）。
      *
      * @param id           任务 ID
-     * @param deadTaskTime 超时判定时间点
+     * @param deadTaskTime 超时判定时间点，由实现换算成 timeoutSeconds 后在数据库侧比较
      * @return 受影响行数：1=复活成功，0=任务已终态/已被其他实例复活
      */
     int reviveDeadRetryTask(Long id, Date deadTaskTime);

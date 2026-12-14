@@ -74,6 +74,12 @@ public class RetryTaskQuery {
 
     private Date nextPlanTime;
 
+    /**
+     * 超时判定时间点，仅用于调用方把绝对时间点换算成 {@link #timeoutSeconds}。
+     *
+     * <p>三方言 mapper 的查询条件只读 timeoutSeconds（数据库时钟比较），没有任何
+     * {@code <if test="deadTaskTime != null">} 分支，因此单独设置本字段不会改变查询结果。
+     */
     private Date deadTaskTime;
 
     private Date cursorNextPlanTime;

@@ -176,7 +176,11 @@ class SimpleRetryTaskOperatorTransactionTest {
     }
 
     @Test
-    void invokeTaskOnceSync_whenTerminalPersistenceFails_propagatesAndRollsBack() {
+    void invokeTaskOnceSync_whenTerminalPersistenceFails_propagatesButCommits() {
+        // 注意：这里是"提交而非回滚"。invokeTaskOnceSync 声明了
+        // noRollbackFor = RetryTaskPersistenceException.class，为的是保住事务内
+        // 已落库的 RUNNING 认领与 retry_num 扣减，交由 DeadLetterTask 复活。
+        // 不要因为名字看起来像异常就"顺手"改成回滚。
         access.terminalPersistenceFailure = new IllegalStateException("database unavailable");
         RetryCache.put("transaction-test", RetryTaskObject.of()
                 .withTaskCode("transaction-test")
