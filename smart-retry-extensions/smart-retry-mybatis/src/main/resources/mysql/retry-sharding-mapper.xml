@@ -102,40 +102,6 @@
 			</if>
 		</where>
 	</select>
-
-	<!-- 更新实例ID -->
-	<update id="updateInstanceId">
-		UPDATE retry_sharding
-		SET instance_id = #{instanceId}
-		WHERE id = #{id}
-	</update>
-
-	<!-- 统计活跃实例数量 -->
-	<select id="countActiveInstances" resultType="java.lang.Integer">
-		SELECT COUNT(DISTINCT instance_id)
-		FROM retry_sharding
-		WHERE last_heartbeat > (NOW() - INTERVAL #{timeoutSeconds} SECOND)
-		AND instance_id IS NOT NULL
-		AND instance_id != ''
-	</select>
-
-	<!-- 获取分片分布情况 -->
-	<select id="getShardingDistribution" resultType="java.util.HashMap">
-		SELECT instance_id AS instanceId, COUNT(*) AS count
-		FROM retry_sharding
-		WHERE instance_id IS NOT NULL AND instance_id != ''
-		GROUP BY instance_id
-	</select>
-
-	<!-- 获取实例心跳信息 -->
-	<select id="getInstanceHeartbeats" resultType="java.util.HashMap">
-		SELECT instance_id AS instanceId, last_heartbeat AS lastHeartbeat,
-		       TIMESTAMPDIFF(SECOND, last_heartbeat, NOW()) AS heartbeatDelay
-		FROM retry_sharding
-		WHERE instance_id IS NOT NULL AND instance_id != ''
-		ORDER BY last_heartbeat DESC
-	</select>
-
 	<!-- 根据ID查询分片 -->
 	<select id="selectById" parameterType="java.lang.Long" resultMap="RetryTaskMAP">
 		SELECT <include refid="all_column"/>
