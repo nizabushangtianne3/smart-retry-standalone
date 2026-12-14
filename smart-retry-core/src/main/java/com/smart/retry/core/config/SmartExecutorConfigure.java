@@ -287,12 +287,15 @@ public class SmartExecutorConfigure {
             return corePoolSize;
         }
 
+        // 注意：setter 里只做自身取值校验，不要读对方的字段做交叉校验。
+        // Spring Boot 绑定嵌套属性时按属性名字母序执行 setter，corePoolSize 先于
+        // maxPoolSize 绑定，此时 maxPoolSize 仍是字段初始值而非用户配置值。
+        // 在 setCorePoolSize 里判断 maxPoolSize < corePoolSize 会拿默认值当用户配置，
+        // 报错指向用户根本没配的字段，把排错引到错误方向。
+        // 真正的交叉校验放在消费点 SimpleContainer.initConsumerExecutor。
         public void setCorePoolSize(int corePoolSize) {
             if (corePoolSize < 1) {
                 throw new IllegalArgumentException("corePoolSize must be greater than 0");
-            }
-            if (maxPoolSize < corePoolSize) {
-                throw new IllegalArgumentException("maxPoolSize must be greater than corePoolSize");
             }
             this.corePoolSize = corePoolSize;
         }
@@ -303,8 +306,8 @@ public class SmartExecutorConfigure {
         }
 
         public void setMaxPoolSize(int maxPoolSize) {
-            if (maxPoolSize < corePoolSize) {
-                throw new IllegalArgumentException("maxPoolSize must be greater than corePoolSize");
+            if (maxPoolSize < 1) {
+                throw new IllegalArgumentException("maxPoolSize must be greater than 0");
             }
             this.maxPoolSize = maxPoolSize;
         }

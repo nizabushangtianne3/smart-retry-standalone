@@ -128,6 +128,10 @@ public class SimpleContainer implements RetryContainer {
 
         int corePoolSize = smartConfigure.getExecutor().getCorePoolSize();
         int maxPoolSize = smartConfigure.getExecutor().getMaxPoolSize();
+        if (maxPoolSize < corePoolSize) {
+            throw new IllegalArgumentException("maxPoolSize(" + maxPoolSize
+                    + ") must be greater than corePoolSize(" + corePoolSize + ")");
+        }
         int queueSize = smartConfigure.getMaxInMemory();
         String name = smartConfigure.getExecutor().getName();
         consumerQueue = new ArrayBlockingQueue<>(queueSize+100);
