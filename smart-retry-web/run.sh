@@ -1,8 +1,9 @@
 #!/bin/bash
 
 # 设置JAVA_HOME
-export JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-17.jdk/Contents/Home
-export PATH=$JAVA_HOME/bin:$PATH
+if [ -n "$JAVA_HOME" ]; then
+    export PATH="$JAVA_HOME/bin:$PATH"
+fi
 
 echo "========================================"
 echo "  Smart Retry Web 启动脚本"
@@ -25,7 +26,7 @@ if [ ! -d "target/classes" ]; then
 fi
 
 echo "启动 Smart Retry Web..."
-echo "访问地址: http://localhost:8080"
+echo "访问地址: http://localhost:8076"
 echo "按 Ctrl+C 停止服务"
 echo ""
 

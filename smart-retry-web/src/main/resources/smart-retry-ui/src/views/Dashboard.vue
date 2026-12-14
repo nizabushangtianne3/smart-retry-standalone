@@ -54,7 +54,7 @@
       <el-col :span="12">
         <el-card>
           <template #header>
-            <div>死信任务趋势（24小时）</div>
+            <div>终态死信分布（近24小时，按最后更新时间近似）</div>
           </template>
           <div ref="deadLetterChartRef" style="height: 300px;"></div>
         </el-card>
@@ -97,7 +97,6 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import * as echarts from 'echarts'
 import { getDashboardData } from '@/api'
-import { ElMessage } from 'element-plus'
 
 const dashboardData = ref({})
 const statusChartRef = ref(null)
@@ -117,8 +116,7 @@ const fetchDashboardData = async () => {
     const data = await getDashboardData()
     dashboardData.value = data
     updateCharts()
-  } catch (error) {
-    ElMessage.error('获取仪表盘数据失败')
+  } catch {
   }
 }
 
@@ -178,7 +176,7 @@ const updateShardingChart = () => {
   shardingChart.setOption(option)
 }
 
-// 死信任务趋势图
+// 当前终态死信按最后状态更新时间近似分桶，不代表真实失败事件时间。
 const updateDeadLetterChart = () => {
   if (!deadLetterChart) return
   

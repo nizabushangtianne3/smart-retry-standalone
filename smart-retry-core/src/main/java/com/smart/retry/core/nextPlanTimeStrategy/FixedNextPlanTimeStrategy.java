@@ -12,8 +12,6 @@ class FixedNextPlanTimeStrategy implements NextPlanTimeStrategy {
 
     @Override
     public Date nextExecuteTime(RetryTask retryTask) {
-
-        long nextTime = retryTask.getNextPlanTime().getTime() + retryTask.getIntervalSecond() * 1000;
-        return new Date(nextTime);
+        return NextPlanTimeStrategyManager.nextTime(retryTask, 1L);
     }
 }

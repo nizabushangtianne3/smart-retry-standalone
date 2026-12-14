@@ -51,7 +51,7 @@
       </el-button>
       
       <el-table :data="tableData" border v-loading="loading" @selection-change="handleSelectionChange">
-        <el-table-column type="selection" width="55" />
+        <el-table-column type="selection" width="55" :selectable="row => row.status !== 1" />
         <el-table-column prop="id" label="ID" width="80" />
         <el-table-column prop="taskCode" label="任务编码" width="150" />
         <el-table-column prop="taskDesc" label="任务描述" width="200" show-overflow-tooltip />
@@ -82,8 +82,8 @@
         <el-table-column label="操作" fixed="right" width="250">
           <template #default="{ row }">
             <el-button link type="info" size="small" @click="handleView(row)">查看</el-button>
-            <el-button link type="primary" size="small" @click="handleEdit(row)">编辑</el-button>
-            <el-button link type="danger" size="small" @click="handleDelete(row)">删除</el-button>
+            <el-button link type="primary" size="small" :disabled="row.status === 1" @click="handleEdit(row)">编辑</el-button>
+            <el-button link type="danger" size="small" :disabled="row.status === 1" @click="handleDelete(row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -113,11 +113,14 @@
         <el-form-item label="重试次数" prop="retryNum" v-if="isCreate">
           <el-input-number v-model="form.retryNum" :min="1" :max="100" />
         </el-form-item>
+        <el-form-item label="唯一Key" prop="uniqueKey" v-if="isCreate">
+          <el-input v-model="form.uniqueKey" placeholder="可选，同一任务编码下的活动业务键" maxlength="64" show-word-limit />
+        </el-form-item>
         <el-form-item label="延迟时间(秒)" prop="delaySecond" v-if="isCreate">
-          <el-input-number v-model="form.delaySecond" :min="0" />
+          <el-input-number v-model="form.delaySecond" :min="1" />
         </el-form-item>
         <el-form-item label="执行间隔(秒)" prop="intervalSecond" v-if="isCreate">
-          <el-input-number v-model="form.intervalSecond" :min="0" />
+          <el-input-number v-model="form.intervalSecond" :min="1" />
         </el-form-item>
         <el-form-item label="执行策略" prop="nextPlanTimeStrategy" v-if="isCreate">
           <el-select v-model="form.nextPlanTimeStrategy" placeholder="请选择执行策略" style="width: 100%;">
@@ -127,7 +130,7 @@
             <el-option label="退避" :value="4" />
           </el-select>
         </el-form-item>
-        <el-form-item label="执行实例" prop="shardingKey">
+        <el-form-item label="执行实例" prop="shardingKey" v-if="isCreate">
           <el-select v-model="form.shardingKey" placeholder="请选择执行实例" style="width: 100%;">
             <el-option
               v-for="item in shardingOptions"
@@ -158,7 +161,7 @@
           </div>
         </el-form-item>
         <el-form-item label="重试次数" prop="retryNum" v-if="!isCreate">
-          <el-input-number v-model="form.retryNum" :min="1" :max="100" />
+          <el-input-number v-model="form.retryNum" :min="0" :max="100" />
         </el-form-item>
         <el-form-item label="参数(JSON)" prop="param">
           <div style="position: relative; width: 100%;">
@@ -259,6 +262,7 @@ const form = reactive({
   id: null,
   taskCode: '',
   taskDesc: '',
+  uniqueKey: '',
   retryNum: 1,
   delaySecond: 100,
   intervalSecond: 600,
@@ -365,7 +369,6 @@ const handleQuery = async () => {
     tableData.value = result.list
     total.value = result.total
   } catch (error) {
-    ElMessage.error('查询失败')
   } finally {
     loading.value = false
   }
@@ -397,7 +400,6 @@ const handleEdit = (row) => {
   form.retryNum = row.retryNum
   form.param = row.parameters || '{}'
   form.status = row.status
-  form.shardingKey = row.shardingKey
   
   // 处理下次执行时间，确保格式正确
   if (row.nextPlanTime) {
@@ -415,9 +417,6 @@ const handleEdit = (row) => {
   }
   
   dialogVisible.value = true
-  
-  // 加载分片选项
-  loadShardingOptions()
 }
 
 // 查看
@@ -466,7 +465,6 @@ const handleSubmit = async () => {
       dialogVisible.value = false
       handleQuery()
     } catch (error) {
-      ElMessage.error(error.message || '操作失败')
     } finally {
       submitLoading.value = false
     }
@@ -493,8 +491,7 @@ const handleDelete = (row) => {
               handleQuery()
               done()
             })
-            .catch((error) => {
-              ElMessage.error(error.message || '删除失败')
+            .catch(() => {
               instance.confirmButtonLoading = false
               instance.confirmButtonText = '确定删除'
             })
@@ -526,8 +523,7 @@ const handleBatchDelete = () => {
               handleQuery()
               done()
             })
-            .catch((error) => {
-              ElMessage.error(error.message || '删除失败')
+            .catch(() => {
               instance.confirmButtonLoading = false
               instance.confirmButtonText = '确定删除'
             })
@@ -549,7 +545,6 @@ const loadShardingOptions = async () => {
   try {
     shardingOptions.value = await getShardingOptions()
   } catch (error) {
-    ElMessage.error('获取分片列表失败')
   }
 }
 
@@ -558,6 +553,7 @@ const resetForm = () => {
   form.id = null
   form.taskCode = ''
   form.taskDesc = ''
+  form.uniqueKey = ''
   form.retryNum = 1
   form.delaySecond = 100
   form.intervalSecond = 600

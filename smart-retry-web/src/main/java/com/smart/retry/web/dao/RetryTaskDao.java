@@ -24,6 +24,13 @@ public interface RetryTaskDao {
     int update(RetryTaskDO retryTaskDO);
 
     /**
+     * 仅当任务仍与读取时的状态、剩余次数一致时更新。
+     */
+    int updateIfUnchanged(@Param("task") RetryTaskDO retryTaskDO,
+                          @Param("expectedStatus") int expectedStatus,
+                          @Param("expectedRetryNum") int expectedRetryNum);
+
+    /**
      * 根据ID查询
      */
     RetryTaskDO selectById(Long id);
@@ -59,7 +66,8 @@ public interface RetryTaskDao {
     List<Map<String, Object>> countTaskBacklogByType();
 
     /**
-     * 获取死信任务趋势
+     * 按最后状态更新时间近似统计当前终态死信。
+     * gmt_modified 不是真实失败事件时间，后续更新会改变时间桶。
      */
     List<Map<String, Object>> getDeadLetterTrend(@Param("hours") int hours);
 

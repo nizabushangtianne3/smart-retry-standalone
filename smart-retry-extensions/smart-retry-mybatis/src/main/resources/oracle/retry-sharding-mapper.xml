@@ -73,9 +73,9 @@
         <!-- 使用子查询方式更新，兼容 Oracle -->
         UPDATE retry_sharding rs
         SET
-        rs.status = #{status},
-        rs.instance_id = #{instanceId},
-        rs.last_heartbeat = SYSDATE
+        status = #{status},
+        instance_id = #{instanceId},
+        last_heartbeat = SYSDATE
         WHERE rs.id = (
         SELECT id FROM (
         SELECT id
@@ -83,6 +83,8 @@
         WHERE last_heartbeat &lt; SYSDATE - (#{timeout} / 86400)
         ORDER BY id
         ) WHERE ROWNUM = 1
+        )
+        AND rs.last_heartbeat &lt; SYSDATE - (#{timeout} / 86400)
     </update>
 
     <update id="updateLastHeartbeat">
@@ -93,5 +95,46 @@
         WHERE
         instance_id = #{instanceId}
     </update>
+
+    <select id="selectAllWithPage" resultMap="RetryShardingMAP">
+        SELECT *
+        FROM (
+            SELECT page_rows.*, ROWNUM AS page_row_num
+            FROM (
+                SELECT <include refid="all_column"/>
+                FROM retry_sharding
+                <where>
+                    <if test="creatorId != null and creatorId != ''">
+                        AND creator_id LIKE '%' || #{creatorId} || '%'
+                    </if>
+                    <if test="instanceId != null and instanceId != ''">
+                        AND instance_id LIKE '%' || #{instanceId} || '%'
+                    </if>
+                </where>
+                ORDER BY id DESC
+            ) page_rows
+            WHERE ROWNUM &lt;= (#{offset} + #{limit})
+        )
+        WHERE page_row_num &gt; #{offset}
+    </select>
+
+    <select id="countAll" resultType="java.lang.Long">
+        SELECT COUNT(*)
+        FROM retry_sharding
+        <where>
+            <if test="creatorId != null and creatorId != ''">
+                AND creator_id LIKE '%' || #{creatorId} || '%'
+            </if>
+            <if test="instanceId != null and instanceId != ''">
+                AND instance_id LIKE '%' || #{instanceId} || '%'
+            </if>
+        </where>
+    </select>
+
+    <select id="selectById" parameterType="java.lang.Long" resultMap="RetryShardingMAP">
+        SELECT <include refid="all_column"/>
+        FROM retry_sharding
+        WHERE id = #{id}
+    </select>
 
 </mapper>

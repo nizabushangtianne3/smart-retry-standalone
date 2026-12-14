@@ -29,16 +29,16 @@ echo Node.js 版本:
 node -v
 echo.
 
-REM 检查 npm 是否安装
-where npm >nul 2>nul
+REM 检查 pnpm 是否安装
+where pnpm >nul 2>nul
 if %ERRORLEVEL% NEQ 0 (
-    echo 错误: 未检测到 npm
+    echo 错误: 未检测到 pnpm，请先安装 pnpm 11.25.0
     pause
     exit /b 1
 )
 
-echo npm 版本:
-npm -v
+echo pnpm 版本:
+call pnpm -v
 echo.
 
 REM 进入前端目录
@@ -47,7 +47,7 @@ cd /d "%UI_DIR%"
 REM 检查 node_modules 是否存在，不存在则安装依赖
 if not exist "node_modules\" (
     echo 正在安装依赖...
-    call npm install
+    call pnpm install --frozen-lockfile
     if %ERRORLEVEL% NEQ 0 (
         echo 错误: 依赖安装失败
         pause
@@ -71,7 +71,7 @@ if exist "%STATIC_DIR%" (
 REM 执行打包
 echo 开始打包前端项目...
 echo.
-call npm run build
+call pnpm build
 
 if %ERRORLEVEL% NEQ 0 (
     echo.
@@ -96,7 +96,7 @@ if exist "%STATIC_DIR%" (
 )
 
 echo 下一步操作:
-echo 1. 启动后端服务: run.bat
-echo 2. 访问地址: http://localhost:8080
+echo 1. 启动后端服务: start.bat
+echo 2. 访问地址: http://localhost:8076
 echo.
 pause

@@ -36,7 +36,8 @@ public class DashboardVO {
     private Map<String, Long> taskBacklogByType;
     
     /**
-     * 死信任务趋势（最近24小时）
+     * 最近24小时内当前终态死信按最后状态更新时间近似分桶。
+     * gmt_modified 不是真实失败事件时间，后续更新会改变时间桶。
      */
     private List<DeadLetterTrendVO> deadLetterTrend;
     

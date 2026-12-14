@@ -30,7 +30,7 @@
 
 #### 3. 启动应用
 ```bash
-./run.sh
+./start.sh
 ```
 
 ---
@@ -49,7 +49,7 @@ build-all.bat
 
 #### 3. 启动应用
 ```cmd
-run.bat
+start.bat
 ```
 
 ---
@@ -75,7 +75,8 @@ smart-retry-web/
 ├── build-ui.bat                   # 前端打包脚本 (Windows)
 ├── build-all.sh                   # 完整构建脚本 (Unix)
 ├── build-all.bat                  # 完整构建脚本 (Windows)
-├── run.sh                         # 启动脚本 (Unix)
+├── run.sh                         # 开发启动脚本 (Unix)
+├── start.bat                      # 快速启动脚本 (Windows)
 └── pom.xml
 ```
 
@@ -108,13 +109,13 @@ build-all.bat
 构建完成后，运行：
 ```bash
 # macOS/Linux
-./run.sh
+./start.sh
 
 # Windows
-run.bat
+start.bat
 ```
 
-访问: http://localhost:8080
+访问: http://localhost:8076
 
 ---
 
@@ -133,7 +134,7 @@ mvn clean package -DskipTests
 
 #### 步骤 3: 运行应用
 ```bash
-java -jar target/smart-retry-web-1.0.1.jar
+java -jar target/smart-retry-web-1.0.3.jar
 ```
 
 ---
@@ -143,15 +144,16 @@ java -jar target/smart-retry-web-1.0.1.jar
 #### 前端开发服务器
 ```bash
 cd src/main/resources/smart-retry-ui
-npm run dev
+pnpm install --frozen-lockfile
+pnpm dev
 ```
 访问: http://localhost:3000
 
 #### 后端服务
 ```bash
-./run.sh
+./start.sh
 ```
-访问: http://localhost:8080
+访问: http://localhost:8076
 
 ---
 
@@ -178,10 +180,12 @@ set JAVA_HOME=C:\Program Files\Java\jdk-17
 ```yaml
 spring:
   datasource:
-    url: jdbc:mysql://localhost:3306/smart_retry
-    username: root
-    password: your_password
+    url: ${SMART_RETRY_WEB_DATASOURCE_URL:jdbc:mysql://localhost:3306/retry_task}
+    username: ${SMART_RETRY_WEB_DATASOURCE_USERNAME:root}
+    password: ${SMART_RETRY_WEB_DATASOURCE_PASSWORD:}
 ```
+
+启动前必须设置 `SMART_RETRY_WEB_DATASOURCE_PASSWORD`；使用其他数据库或账号时同时设置 URL 和用户名环境变量。
 
 ### 3. 初始化数据库
 
@@ -200,7 +204,7 @@ server: {
   port: 3000,
   proxy: {
     '/api': {
-      target: 'http://localhost:8080',
+      target: 'http://localhost:8076',
       changeOrigin: true
     }
   }
@@ -256,7 +260,7 @@ export JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-17.jdk/Contents/Home
 
 **错误信息**:
 ```
-Web server failed to start. Port 8080 was already in use.
+Web server failed to start. Port 8076 was already in use.
 ```
 
 **解决方案**:
@@ -269,10 +273,10 @@ server:
 或者杀死占用端口的进程：
 ```bash
 # macOS/Linux
-lsof -ti:8080 | xargs kill -9
+lsof -ti:8076 | xargs kill -9
 
 # Windows
-netstat -ano | findstr :8080
+netstat -ano | findstr :8076
 taskkill /PID <PID> /F
 ```
 
@@ -299,8 +303,8 @@ static/
 
 ```
 target/
-├── smart-retry-web-1.0.1.jar          # 可执行 JAR
-├── smart-retry-web-1.0.1.jar.original # 原始 JAR（未重新打包）
+├── smart-retry-web-1.0.3.jar          # 可执行 JAR
+├── smart-retry-web-1.0.3.jar.original # 原始 JAR（未重新打包）
 └── classes/                            # 编译后的类文件
 ```
 
@@ -317,12 +321,12 @@ target/
 
 2. 上传 JAR 文件到服务器
    ```bash
-   scp target/smart-retry-web-1.0.1.jar user@server:/opt/smart-retry/
+   scp target/smart-retry-web-1.0.3.jar user@server:/opt/smart-retry/
    ```
 
 3. 在服务器上运行
    ```bash
-   java -jar /opt/smart-retry/smart-retry-web-1.0.1.jar
+   java -jar /opt/smart-retry/smart-retry-web-1.0.3.jar
    ```
 
 ### Docker 部署（待实现）

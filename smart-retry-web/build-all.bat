@@ -56,15 +56,15 @@ echo   构建完成！
 echo ========================================
 echo.
 echo 构建产物:
-echo   JAR文件: target\smart-retry-web-1.0.1.jar
+echo   JAR文件: target\smart-retry-web-1.0.3.jar
 echo.
 echo 启动应用:
-echo   java -jar target\smart-retry-web-1.0.1.jar
+echo   java -jar target\smart-retry-web-1.0.3.jar
 echo.
 echo 或使用启动脚本:
-echo   run.bat
+echo   start.bat
 echo.
 echo 访问地址:
-echo   http://localhost:8080
+echo   http://localhost:8076
 echo.
 pause

@@ -8,6 +8,9 @@ import com.smart.retry.common.constant.ExecuteResultStatus;
 import com.smart.retry.common.constant.RetryTaskStatus;
 import com.smart.retry.common.model.RetryTask;
 import com.smart.retry.common.exception.RetryTaskClaimedException;
+import com.smart.retry.common.exception.RetryTaskOwnershipLostException;
+import com.smart.retry.common.exception.RetryScheduleException;
+import com.smart.retry.common.exception.RetryTaskPersistenceException;
 import com.smart.retry.common.model.TaskExecutionResult;
 import com.smart.retry.core.cache.RetryCache;
 import com.smart.retry.core.config.SmartExecutorConfigure;
@@ -46,6 +49,12 @@ public class SimpleContainer implements RetryContainer {
      */
     private static Thread schedulerThread;
 
+    private static Thread producerThread;
+
+    private static Thread deadLetterThread;
+
+    private static volatile boolean running;
+
     /**
      * 预加载窗口毫秒数
      */
@@ -61,6 +70,8 @@ public class SimpleContainer implements RetryContainer {
 
     private static ThreadPoolTaskScheduler taskScheduler;
 
+    private static final ConcurrentMap<String, Object> EXECUTION_OWNERS = new ConcurrentHashMap<>();
+
     public SimpleContainer(RetryConfiguration retryConfiguration, SmartExecutorConfigure smartExecutorConfigure) {
         this.retryConfiguration = retryConfiguration;
         this.smartConfigure = smartExecutorConfigure;
@@ -68,45 +79,43 @@ public class SimpleContainer implements RetryContainer {
 
 
     static {
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            if (schedulerThread != null) {
-                schedulerThread.interrupt();
-            }
-            if (consumerExecutor != null) {
-                consumerExecutor.shutdown();
-            }
-            if (taskScheduler != null) {
-                taskScheduler.shutdown();
-            }
-        }));
+        Runtime.getRuntime().addShutdownHook(new Thread(SimpleContainer::shutdown));
     }
 
 
     @Override
-    public void start() {
-        initTaskExecutor(smartConfigure);
-
-        // 初始化预加载窗口
-        preloadWindowMs = (long) smartConfigure.getTaskFindInterval() * smartConfigure.getScanPreloadMultiplier() * 1000L;
-
-        // Producer 兜底扫描线程（低频，仅加载到 DelayQueue）
-        Thread producerTask = new Thread(new ProducerTask(), "smart-retry-producer");
-        producerTask.start();
-
-        // SchedulerThread 调度线程（从 DelayQueue 消费，精准触发）
-        schedulerThread = new Thread(new SchedulerThread(), "smart-retry-scheduler");
-        schedulerThread.start();
-
-        if (smartConfigure.getDeadTask().getDeadTaskCheck()) {
-            Thread deadLetterTask = new Thread(new DeadLetterTask());
-            deadLetterTask.setDaemon(true);
-            deadLetterTask.start();
+    public synchronized void start() {
+        if (running) {
+            return;
         }
+        running = true;
+        try {
+            initTaskExecutor(smartConfigure);
 
-        if (smartConfigure.getClearTask().getEnabled()) {
-            initTaskScheduler();
-            CronTrigger trigger = new CronTrigger(smartConfigure.getClearTask().getCron());
-            taskScheduler.schedule(new ClearTask(), trigger);
+            // 初始化预加载窗口
+            preloadWindowMs = (long) smartConfigure.getTaskFindInterval() * smartConfigure.getScanPreloadMultiplier() * 1000L;
+
+            // Producer 兜底扫描线程（低频，仅加载到 DelayQueue）
+            producerThread = new Thread(new ProducerTask(), "smart-retry-producer");
+            producerThread.start();
+
+            // SchedulerThread 调度线程（从 DelayQueue 消费，精准触发）
+            schedulerThread = new Thread(new SchedulerThread(), "smart-retry-scheduler");
+            schedulerThread.start();
+
+            if (smartConfigure.getDeadTask().getDeadTaskCheck()) {
+                deadLetterThread = new Thread(new DeadLetterTask());
+                deadLetterThread.start();
+            }
+
+            if (smartConfigure.getClearTask().getEnabled()) {
+                initTaskScheduler();
+                CronTrigger trigger = new CronTrigger(smartConfigure.getClearTask().getCron());
+                taskScheduler.schedule(new ClearTask(), trigger);
+            }
+        } catch (RuntimeException | Error e) {
+            shutdown();
+            throw e;
         }
     }
 
@@ -126,7 +135,7 @@ public class SimpleContainer implements RetryContainer {
 
         consumerExecutor = new ThreadPoolExecutor(corePoolSize,
                 maxPoolSize,
-                1L, TimeUnit.SECONDS,
+                smartConfigure.getExecutor().getKeepAliveSeconds(), TimeUnit.SECONDS,
                 consumerQueue,
                 new ThreadFactory() {
                     @Override
@@ -134,8 +143,7 @@ public class SimpleContainer implements RetryContainer {
                         return new Thread(r, name);
                     }
                 },
-                //采用拒绝策略为callerRunsPolicy，即当线程池队列满时，直接在调用者线程中运行被拒绝的任务
-                new ThreadPoolExecutor.CallerRunsPolicy());
+                new ThreadPoolExecutor.AbortPolicy());
     }
 
     private void initTaskScheduler() {
@@ -149,11 +157,50 @@ public class SimpleContainer implements RetryContainer {
 
     @Override
     public void destroy() {
+        shutdown();
+    }
 
+    private static void shutdown() {
+        synchronized (SimpleContainer.class) {
+            if (!running && producerThread == null && schedulerThread == null
+                    && deadLetterThread == null && consumerExecutor == null && taskScheduler == null) {
+                return;
+            }
+            running = false;
+            interrupt(producerThread);
+            interrupt(schedulerThread);
+            interrupt(deadLetterThread);
+            producerThread = null;
+            schedulerThread = null;
+            deadLetterThread = null;
+
+            ThreadPoolTaskScheduler scheduler;
+            ThreadPoolExecutor executor;
+            scheduler = taskScheduler;
+            taskScheduler = null;
+            executor = consumerExecutor;
+            consumerExecutor = null;
+            consumerQueue = null;
+            if (scheduler != null) {
+                scheduler.shutdown();
+            }
+            if (executor != null) {
+                executor.shutdownNow();
+            }
+            delayQueue.clear();
+            RetryTaskCache.clear();
+            EXECUTION_OWNERS.clear();
+        }
+    }
+
+    private static void interrupt(Thread thread) {
+        if (thread != null) {
+            thread.interrupt();
+        }
     }
 
     static String getUniqueKey(RetryTask retryTask) {
-        return retryTask.getTaskCode() + "-" + retryTask.getUniqueKey();
+        return String.valueOf(retryTask.getId());
     }
 
     /**
@@ -162,10 +209,16 @@ public class SimpleContainer implements RetryContainer {
     static class ScheduledTask implements Delayed {
         private final RetryTask task;
         private final long executeTimeMillis;
+        private final Object owner;
 
         ScheduledTask(RetryTask task) {
+            this(task, new Object());
+        }
+
+        ScheduledTask(RetryTask task, Object owner) {
             this.task = task;
             this.executeTimeMillis = task.getNextPlanTime().getTime();
+            this.owner = owner;
         }
 
         RetryTask getTask() {
@@ -194,12 +247,17 @@ public class SimpleContainer implements RetryContainer {
      * @return true=入队成功，false=未入队（已在内存中或已达内存上限）
      */
     public synchronized static boolean enqueue(RetryTask task) {
-        String key = getUniqueKey(task);
-        // 内存上限精确控制 + 去重：两者在同一把锁内原子完成，并发下内存任务数不会超过 maxInMemory
-        if (!RetryTaskCache.tryMarkIfBelowLimit(key, smartConfigure.getMaxInMemory())) {
+        if (!running) {
             return false;
         }
-        delayQueue.put(new ScheduledTask(task));
+        String key = getUniqueKey(task);
+        // 内存上限精确控制 + 去重：两者在同一把锁内原子完成，并发下内存任务数不会超过 maxInMemory
+        ScheduledTask scheduledTask = new ScheduledTask(task);
+        if (!RetryTaskCache.trySchedule(key, scheduledTask.owner, smartConfigure.getMaxInMemory())) {
+            return false;
+        }
+        EXECUTION_OWNERS.put(key, scheduledTask.owner);
+        delayQueue.put(scheduledTask);
         return true;
     }
 
@@ -257,16 +315,32 @@ public class SimpleContainer implements RetryContainer {
      * @param task 已写入 DB 并回填 id 的重试任务
      */
     public static void enqueueAfterCommit(RetryTask task) {
+        if (!isSchedulable(task)) {
+            return;
+        }
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    enqueueIfInWindow(task);
+                    if (isSchedulable(task)) {
+                        enqueueIfInWindow(task);
+                    }
                 }
             });
         } else {
             enqueueIfInWindow(task);
         }
+    }
+
+    private static boolean isSchedulable(RetryTask task) {
+        return task != null && task.getId() != null && task.getId() > 0
+                && (RetryTaskStatus.WAITING.getCode().equals(task.getStatus())
+                || RetryTaskStatus.FAIL.getCode().equals(task.getStatus()))
+                && task.getRetryNum() != null && task.getRetryNum() > 0;
+    }
+
+    public static boolean canSchedulePersistedTask(RetryTask task) {
+        return isSchedulable(task);
     }
 
     /**
@@ -283,39 +357,85 @@ public class SimpleContainer implements RetryContainer {
      * @return true=已重新入队等待异步重试，false=已到达终态（unmark）
      */
     static boolean afterExecute(RetryTask task) {
+        return afterExecute(task, null);
+    }
+
+    static boolean afterExecute(RetryTask task, Object owner) {
 
         String key = getUniqueKey(task);
         Integer status = task.getStatus();
         // 成功或重试次数耗尽 → 移除占位，结束
         if (RetryTaskStatus.SUCCESS.getCode().equals(status)) {
-            RetryTaskCache.unmark(key);
+            release(key, owner);
             return false;
         }
         Integer retryNum = task.getRetryNum();
         if (retryNum <= 0) {
-            RetryTaskCache.unmark(key);
+            release(key, owner);
             return false;
         }
         // 如果taskCode在RetryCache中不存在，说明无法执行，不重新入队
         // 由Producer兜底扫描后续处理
-        if (RetryCache.get(task.getTaskCode()) == null) {
-            RetryTaskCache.unmark(key);
+        if (RetryCache.get(task.getTaskCode()) == null
+                && RetryMethodResolver.findLegacyTaskObject(task.getTaskCode(), task.getParameters()) == null) {
+            release(key, owner);
             return false;
         }
         Date nextPlanTime = task.getNextPlanTime();
         // 使用与 enqueueIfInWindow 一致的防御逻辑
         boolean inWindow = isInWindow(nextPlanTime);
-        if (!inWindow) {
-            RetryTaskCache.unmark(key);
-            return false;
+        synchronized (SimpleContainer.class) {
+            if (!running || !inWindow) {
+                release(key, owner);
+                return false;
+            }
+            if (owner == null) {
+                owner = EXECUTION_OWNERS.get(key);
+            }
+            if (owner != null && !RetryTaskCache.isOwner(key, owner)) {
+                return false;
+            }
+            // 与 shutdown 共用锁，避免清理队列后又被在途任务放回一条重试记录。
+            if (owner != null && !RetryTaskCache.markQueued(key, owner)) {
+                return false;
+            }
+            delayQueue.put(new ScheduledTask(task, owner));
+            return true;
         }
+    }
 
-        // 失败且未到终态：保留占位锁，放入 delayQueue 等待异步调度重试
-        delayQueue.put(new ScheduledTask(task));
-        return true;
+    private static void release(String key, Object owner) {
+        if (owner == null) {
+            EXECUTION_OWNERS.remove(key);
+            RetryTaskCache.unmark(key);
+            return;
+        }
+        EXECUTION_OWNERS.remove(key, owner);
+        RetryTaskCache.unmark(key, owner);
+    }
+
+    static Object claimExecution(String taskKey) {
+        synchronized (SimpleContainer.class) {
+            Object owner = RetryTaskCache.claimExecution(taskKey);
+            if (owner != null) {
+                EXECUTION_OWNERS.put(taskKey, owner);
+            }
+            return owner;
+        }
+    }
+
+    private static void trackExecutionOwner(String taskKey, Object owner) {
+        synchronized (SimpleContainer.class) {
+            if (RetryTaskCache.isOwner(taskKey, owner)) {
+                EXECUTION_OWNERS.put(taskKey, owner);
+            }
+        }
     }
 
     private static boolean isInWindow(Date nextPlanTime) {
+        if (nextPlanTime == null) {
+            return false;
+        }
         long effectiveWindowMs = preloadWindowMs;
         // 防御：容器未启动时 preloadWindowMs 为 0，回退到配置值计算
         if (effectiveWindowMs <= 0) {
@@ -333,9 +453,14 @@ public class SimpleContainer implements RetryContainer {
      * @param task 待执行任务
      * @return true=可以执行，false=跳过该任务
      */
-    static boolean validateTaskInDB(RetryTask task) {
+    static boolean validateTaskInDB(RetryTask task, RetryConfiguration configuration) {
+        return validateTaskInDB(task, configuration, false);
+    }
+
+    static boolean validateTaskInDB(RetryTask task, RetryConfiguration configuration,
+                                    boolean requireFreshSchedule) {
         try {
-            RetryTask dbTask = retryConfiguration.getRetryTaskAcess().getRetryTask(task.getId());
+            RetryTask dbTask = configuration.getRetryTaskAcess().getRetryTask(task.getId());
             if (dbTask == null) {
                 return false;
             }
@@ -346,6 +471,19 @@ public class SimpleContainer implements RetryContainer {
             }
             if (dbTask.getRetryNum() == null || dbTask.getRetryNum() <= 0) {
                 return false;
+            }
+            if (requireFreshSchedule) {
+                Integer scheduledStatus = task.getStatus();
+                if (!RetryTaskStatus.WAITING.getCode().equals(scheduledStatus)
+                        && !RetryTaskStatus.FAIL.getCode().equals(scheduledStatus)) {
+                    return false;
+                }
+                Date scheduledTime = task.getNextPlanTime();
+                Date persistedTime = dbTask.getNextPlanTime();
+                if (scheduledTime == null || persistedTime == null
+                        || scheduledTime.getTime() != persistedTime.getTime()) {
+                    return false;
+                }
             }
             List<Long> shardingIndexList = ShardingContextHolder.shardingIndex();
             if (shardingIndexList == null || !shardingIndexList.contains(dbTask.getShardingKey())) {
@@ -366,7 +504,7 @@ public class SimpleContainer implements RetryContainer {
     class SchedulerThread implements Runnable {
         @Override
         public void run() {
-            while (SmartRetryExit.isExit()) {
+            while (SmartRetryExit.isExit() && running) {
                 try {
                     ScheduledTask scheduled = delayQueue.take();  // 阻塞取第一个
                     List<ScheduledTask> batch = new ArrayList<>(101);
@@ -375,17 +513,31 @@ public class SimpleContainer implements RetryContainer {
 
                     for (ScheduledTask scheduledTask : batch) {
                         RetryTask task = scheduledTask.getTask();
-
-                        // 仅做内存级分片检查，避免 DB 查询阻塞调度线程
-                        if (!checkShardingInMemory(task)) {
-                            RetryTaskCache.unmark(getUniqueKey(task));
+                        String taskKey = getUniqueKey(task);
+                        if (scheduledTask.owner != null
+                                && !RetryTaskCache.isOwner(taskKey, scheduledTask.owner)) {
                             continue;
                         }
 
-                        CompletableFuture.runAsync(
-                                new ConsumerTask(task, retryConfiguration),
-                                consumerExecutor
-                        );
+                        // 仅做内存级分片检查，避免 DB 查询阻塞调度线程
+                        if (!checkShardingInMemory(task)) {
+                            release(taskKey, scheduledTask.owner);
+                            continue;
+                        }
+
+                        ThreadPoolExecutor executor = consumerExecutor;
+                        if (executor == null) {
+                            release(taskKey, scheduledTask.owner);
+                            continue;
+                        }
+                        try {
+                            executor.execute(new ConsumerTask(task, retryConfiguration, scheduledTask.owner, true));
+                        } catch (RejectedExecutionException e) {
+                            release(taskKey, scheduledTask.owner);
+                            if (running) {
+                                LOGGER.warn("[SchedulerThread] task submission rejected, taskId:{}", task.getId());
+                            }
+                        }
                     }
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
@@ -406,12 +558,11 @@ public class SimpleContainer implements RetryContainer {
      * @param task 待执行任务
      * @return true=当前实例负责该分片
      */
-    private static boolean checkShardingInMemory(RetryTask task) {
+    static boolean checkShardingInMemory(RetryTask task) {
         List<Long> shardingIndexList = ShardingContextHolder.shardingIndex();
-        // shardingIndex() 永远返回非 null 的 List，为空表示分片未初始化
+        // 分片为空表示当前实例没有可处理的分片，不能提前放行，否则可能执行其他实例的任务。
         if (shardingIndexList.isEmpty()) {
-            // 分片未初始化，放行（由 ConsumerTask 的 validateTaskInDB 兜底）
-            return true;
+            return false;
         }
         return shardingIndexList.contains(task.getShardingKey());
     }
@@ -442,14 +593,12 @@ public class SimpleContainer implements RetryContainer {
         @Override
         public void run() {
 
-            while (true) {
-                if (!SmartRetryExit.isExit()) {
-                    return;
-                }
+            while (SmartRetryExit.isExit() && running) {
                 try {
                     TimeUnit.SECONDS.sleep(15);
-                } catch (Exception e) {
-                    e.printStackTrace();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
                 }
                 if (!smartConfigure.getDeadTask().getDeadTaskCheck()) {
                     continue;
@@ -470,8 +619,7 @@ public class SimpleContainer implements RetryContainer {
                         // 条件化复活（乐观锁 CAS 守卫）：仅当任务仍为 RUNNING(1) 且
                         // gmt_modified < deadTaskTime（确认超时）时才被复活，
                         // 防止复活已终态任务，或覆盖认领方在超时窗口内刚写入的终态。
-                        int revived = retryConfiguration.getRetryTaskAcess()
-                                .reviveDeadRetryTask(retryTask.getId(), deadTaskTime);
+                        int revived = reviveDeadTask(retryTask, deadTaskTime);
                         if (revived != 1) {
                             // 已被处理（认领方已写终态 / 已被其他实例复活），跳过
                             if (smartConfigure.shouldLogInfo()) {
@@ -490,6 +638,39 @@ public class SimpleContainer implements RetryContainer {
         }
     }
 
+    static int reviveDeadTask(RetryTask retryTask, Date deadTaskTime) {
+        int revived = retryConfiguration.getRetryTaskAcess()
+                .reviveDeadRetryTask(retryTask.getId(), deadTaskTime);
+        if (revived != 1) {
+            return revived;
+        }
+
+        RetryTask persistedTask = null;
+        RuntimeException lookupFailure = null;
+        try {
+            persistedTask = retryConfiguration.getRetryTaskAcess()
+                    .getRetryTask(retryTask.getId());
+        } catch (RuntimeException exception) {
+            lookupFailure = exception;
+        }
+
+        synchronized (SimpleContainer.class) {
+            String taskKey = getUniqueKey(retryTask);
+            Object oldOwner = EXECUTION_OWNERS.get(taskKey);
+            if (oldOwner != null) {
+                release(taskKey, oldOwner);
+            }
+            if (running && isSchedulable(persistedTask)
+                    && isInWindow(persistedTask.getNextPlanTime())) {
+                enqueue(persistedTask);
+            }
+        }
+        if (lookupFailure != null) {
+            throw lookupFailure;
+        }
+        return revived;
+    }
+
     /**
      * 兜底扫描线程：低频扫描 DB，将遗漏任务加入 DelayQueue
      * 不再直接提交任务到 executor
@@ -505,7 +686,7 @@ public class SimpleContainer implements RetryContainer {
         public void run() {
 
             LOGGER.info("[ProducerTask#run] start run producer task,sleepBaseTimeMilliseconds {}", sleepBaseTimeMilliseconds);
-            while (SmartRetryExit.isExit()) {
+            while (SmartRetryExit.isExit() && running) {
                 if (!SmartRetryRunFlag.getFlag()) {
                     sleepOneInterval();
                     continue;
@@ -529,21 +710,7 @@ public class SimpleContainer implements RetryContainer {
                     }
                     Date maxNextPlanTime = new Date(
                             System.currentTimeMillis() + effectiveWindowMs);
-                    List<RetryTask> allRetryTask = retryConfiguration
-                            .getRetryTaskAcess()
-                            .listRetryTask(maxNextPlanTime, Math.min(availableSlots, 500));
-
-                    if (CollectionUtils.isEmpty(allRetryTask)) {
-                        sleepOneInterval();
-                        continue;
-                    }
-
-                    int enqueued = 0;
-                    for (RetryTask retryTask : allRetryTask) {
-                        if (enqueue(retryTask)) {
-                            enqueued++;
-                        }
-                    }
+                    int enqueued = scanAvailableTasks(maxNextPlanTime, availableSlots);
 
                     if (smartConfigure.shouldLogInfo() && enqueued > 0) {
                         LOGGER.info("[ProducerTask#run] 兜底扫描加载 {} 个任务到 DelayQueue, 内存中任务数: {}",
@@ -551,7 +718,11 @@ public class SimpleContainer implements RetryContainer {
                     }
                     sleepOneInterval();
                 } catch (Exception e) {
+                    if (!running) {
+                        break;
+                    }
                     LOGGER.error("[ProducerTask#run] producer task exception errMsg,{}", e.getMessage(), e);
+                    sleepOneInterval();
                 }
             }
         }
@@ -563,6 +734,65 @@ public class SimpleContainer implements RetryContainer {
                 Thread.currentThread().interrupt();
             }
         }
+
+        int scanAvailableTasks(Date maxNextPlanTime, int availableSlots) {
+            int enqueued = 0;
+            int remainingSlots = availableSlots;
+            Date cursorNextPlanTime = null;
+            Long cursorId = null;
+            while (running && remainingSlots > 0) {
+                int pageSize = Math.min(remainingSlots, 500);
+                List<RetryTask> page = retryConfiguration.getRetryTaskAcess()
+                        .listRetryTaskAfter(maxNextPlanTime, cursorNextPlanTime, cursorId, pageSize);
+                if (CollectionUtils.isEmpty(page)) {
+                    break;
+                }
+                if (!isAfterCursor(page, cursorNextPlanTime, cursorId)) {
+                    LOGGER.warn("[ProducerTask#run] persistence cursor is not supported or page is unordered; "
+                            + "stop this scan to avoid repeatedly reading the first page");
+                    break;
+                }
+                for (RetryTask retryTask : page) {
+                    if (enqueue(retryTask)) {
+                        enqueued++;
+                        remainingSlots--;
+                    }
+                }
+                RetryTask last = page.get(page.size() - 1);
+                if (last.getNextPlanTime() == null || last.getId() == null
+                        || (cursorNextPlanTime != null
+                        && last.getNextPlanTime().equals(cursorNextPlanTime)
+                        && last.getId().equals(cursorId))) {
+                    break;
+                }
+                cursorNextPlanTime = last.getNextPlanTime();
+                cursorId = last.getId();
+                if (page.size() < pageSize) {
+                    break;
+                }
+            }
+            return enqueued;
+        }
+
+        private boolean isAfterCursor(List<RetryTask> page, Date cursorNextPlanTime, Long cursorId) {
+            Date previousTime = cursorNextPlanTime;
+            Long previousId = cursorId;
+            for (RetryTask task : page) {
+                if (task.getNextPlanTime() == null || task.getId() == null) {
+                    return false;
+                }
+                if (previousTime != null) {
+                    int timeComparison = task.getNextPlanTime().compareTo(previousTime);
+                    if (timeComparison < 0
+                            || (timeComparison == 0 && task.getId() <= previousId)) {
+                        return false;
+                    }
+                }
+                previousTime = task.getNextPlanTime();
+                previousId = task.getId();
+            }
+            return true;
+        }
     }
 
     // ========== 监控方法（测试 & 运维） ==========
@@ -571,15 +801,25 @@ public class SimpleContainer implements RetryContainer {
     // ========== 原有方法 ==========
 
     private static void doProduceTask(RetryTask retryTask, RetryConfiguration retryConfiguration) {
-        //任务存在则不处理，避免重复处理
-        if (checkTaskExists(retryTask)) {
+        String taskKey = getUniqueKey(retryTask);
+        Object owner = claimExecution(taskKey);
+        if (owner == null) {
             if (smartConfigure.shouldLogInfo()) {
                 LOGGER.info("[SimpleContainer#doProduceTask]task exists,taskId:{}", retryTask.getId());
             }
             return;
         }
 
-        CompletableFuture<Void> future = CompletableFuture.runAsync(new ConsumerTask(retryTask, retryConfiguration), consumerExecutor);
+        ThreadPoolExecutor executor = consumerExecutor;
+        if (executor == null) {
+            release(taskKey, owner);
+            return;
+        }
+        try {
+            executor.execute(new ConsumerTask(retryTask, retryConfiguration, owner));
+        } catch (RejectedExecutionException e) {
+            release(taskKey, owner);
+        }
     }
 
     private static void initTaskConsumerExecutor(SmartExecutorConfigure smartConfigure) {
@@ -589,13 +829,40 @@ public class SimpleContainer implements RetryContainer {
         initTaskExecutor(smartConfigure);
     }
 
+    /**
+     * 手动触发一次任务，在线程池可用时异步执行。
+     *
+     * <p>手动补偿保留调用线程兜底：队列饱和由线程池拒绝策略执行，
+     * 线程池停用时直接执行；两者都可能阻塞调用线程。此行为不同于
+     * Scheduler 停机时释放占位并丢弃本次调度，避免手动补偿被静默忽略。
+     *
+     * <p>提交阶段若被线程池拒绝，仅释放当前 owner 的占位，
+     * 未执行的任务由后续调度重新推进。
+     *
+     * @param retryTask          待执行的任务
+     * @param retryConfiguration 重试配置
+     * @param smartConfigure     执行器配置
+     */
     static void invokeTaskAsync(RetryTask retryTask,
                                 RetryConfiguration retryConfiguration,
                                 SmartExecutorConfigure smartConfigure) {
         initTaskConsumerExecutor(smartConfigure);
-        // 释放 createTask 中 enqueueIfInWindow 预标记的去重 key
-        releaseAutoEnqueueMark(retryTask);
-        doProduceTask(retryTask, retryConfiguration);
+        String taskKey = getUniqueKey(retryTask);
+        Object owner = claimExecution(taskKey);
+        if (owner == null) {
+            return;
+        }
+        ConsumerTask consumer = new ConsumerTask(retryTask, retryConfiguration, owner);
+        ThreadPoolExecutor executor = consumerExecutor;
+        try {
+            if (executor == null) {
+                throw new RejectedExecutionException("smart retry container is stopped");
+            }
+            executor.execute(consumer);
+        } catch (RuntimeException e) {
+            release(taskKey, owner);
+            throw e;
+        }
     }
 
     /**
@@ -608,11 +875,8 @@ public class SimpleContainer implements RetryContainer {
      */
     static TaskExecutionResult invokeTaskOnceSync(RetryTask retryTask,
                                                   RetryConfiguration retryConfiguration) {
-        // 释放 createTask 中 enqueueIfInWindow 预标记的去重 key，
-        // 确保手动触发能获取执行权（避免被 auto-enqueue 的 tryMark 拦截）
-        releaseAutoEnqueueMark(retryTask);
-
-        if (checkTaskExists(retryTask)) {
+        Object owner = claimExecution(getUniqueKey(retryTask));
+        if (owner == null) {
             if (smartConfigure.shouldLogInfo()) {
                 LOGGER.info("[SimpleContainer#invokeTaskOnceSync] task already executing, taskId:{}",
                         retryTask.getId());
@@ -620,29 +884,9 @@ public class SimpleContainer implements RetryContainer {
             return null;
         }
         // 仅执行一次，后续重试由 afterExecute 放入 delayQueue 异步推进
-        ConsumerTask task = new ConsumerTask(retryTask, retryConfiguration);
+        ConsumerTask task = new ConsumerTask(retryTask, retryConfiguration, owner);
         task.run();
         return task.getResult();
-    }
-
-    /**
-     * 释放 createTask 中 enqueueIfInWindow 预标记的去重 key。
-     * <p>createTask 通过 enqueueIfInWindow → enqueue → tryMark 预先标记任务，
-     * 导致紧跟其后的手动触发（invokeTaskOnceSync/Async）被去重拦截。
-     * 手动触发前先释放该标记，让 checkTaskExists 能够重新获取执行权。
-     *
-     * <p>注意：不删除 delayQueue 中的 ScheduledTask（太昂贵），
-     * SchedulerThread 取出后会因 tryMark 失败或 validateTaskInDB 失败而跳过。
-     */
-    private static void releaseAutoEnqueueMark(RetryTask retryTask) {
-        String key = getUniqueKey(retryTask);
-        RetryTaskCache.unmark(key);
-    }
-
-    private static boolean checkTaskExists(RetryTask retryTask) {
-        String uniqueKey = getUniqueKey(retryTask);
-        // tryMarkInMemory 返回 true = 标记成功（任务不存在），false = 已存在
-        return !RetryTaskCache.tryMark(uniqueKey);
     }
 
     /**
@@ -665,20 +909,45 @@ public class SimpleContainer implements RetryContainer {
 
         private final RetryTask retryTask;
         private final RetryConfiguration retryConfiguration;
+        private final Object owner;
+        private final boolean requireFreshSchedule;
 
         /** run() 执行完毕后的结果；未执行（被校验/去重拒绝）时为 null */
         private volatile TaskExecutionResult result;
 
         public ConsumerTask(RetryTask retryTask, RetryConfiguration retryConfiguration) {
+            this(retryTask, retryConfiguration, null, false);
+        }
+
+        public ConsumerTask(RetryTask retryTask, RetryConfiguration retryConfiguration, Object owner) {
+            this(retryTask, retryConfiguration, owner, false);
+        }
+
+        ConsumerTask(RetryTask retryTask, RetryConfiguration retryConfiguration, Object owner,
+                     boolean requireFreshSchedule) {
             this.retryTask = retryTask;
             this.retryConfiguration = retryConfiguration;
+            this.owner = owner;
+            this.requireFreshSchedule = requireFreshSchedule;
         }
 
         @Override
         public void run() {
+            String taskKey = getUniqueKey(retryTask);
+            Object executionOwner = owner;
+            if (executionOwner == null) {
+                executionOwner = claimExecution(taskKey);
+                if (executionOwner == null) {
+                    this.result = null;
+                    return;
+                }
+            } else {
+                trackExecutionOwner(taskKey, executionOwner);
+            }
             // 1. DB 校验：只放行 WAITING/FAIL + retryNum>0 + 分片归属
-            if (!validateTaskInDB(retryTask)) {
-                RetryTaskCache.unmark(getUniqueKey(retryTask));
+            if (!validateTaskInDB(retryTask, retryConfiguration, requireFreshSchedule)) {
+                RetryTaskCache.unmark(taskKey, executionOwner);
+                EXECUTION_OWNERS.remove(taskKey, executionOwner);
                 this.result = null;
                 return;
             }
@@ -692,14 +961,49 @@ public class SimpleContainer implements RetryContainer {
                 // 不调用 afterExecute，避免给胜者再制造一次冗余调度。
                 LOGGER.info("[ConsumerTask#run] retry task already claimed by other executor, skip, taskId:{}",
                         retryTask.getId());
-                RetryTaskCache.unmark(getUniqueKey(retryTask));
+                RetryTaskCache.unmark(taskKey, executionOwner);
+                EXECUTION_OWNERS.remove(taskKey, executionOwner);
                 this.result = null;
                 return;
+            } catch (RetryTaskOwnershipLostException e) {
+                LOGGER.info("[ConsumerTask#run] retry task lease lost before terminal update, skip rescheduling, taskId:{}",
+                        retryTask.getId());
+                RetryTaskCache.unmark(taskKey, executionOwner);
+                EXECUTION_OWNERS.remove(taskKey, executionOwner);
+                this.result = null;
+                return;
+            } catch (RetryScheduleException e) {
+                LOGGER.error("[ConsumerTask#run] retry schedule is invalid, task disabled, taskId:{}",
+                        retryTask.getId(), e);
+                RetryTaskCache.unmark(taskKey, executionOwner);
+                EXECUTION_OWNERS.remove(taskKey, executionOwner);
+                this.result = new TaskExecutionResult(resolveStatus(retryTask), null);
+                return;
+            } catch (RetryTaskPersistenceException e) {
+                LOGGER.error("[ConsumerTask#run] task outcome persistence failed, "
+                        + "skip in-memory rescheduling, taskId:{}", retryTask.getId(), e);
+                release(taskKey, executionOwner);
+                this.result = null;
+                throw e;
             } catch (Throwable e) {
                 LOGGER.error("[ConsumerTask#run] consumer error, taskId:{}", retryTask.getId(), e);
+                for (Throwable suppressed : e.getSuppressed()) {
+                    if (suppressed instanceof RetryTaskOwnershipLostException
+                            || suppressed instanceof RetryTaskPersistenceException) {
+                        release(taskKey, executionOwner);
+                        this.result = null;
+                        if (suppressed instanceof RetryTaskPersistenceException) {
+                            throw (RetryTaskPersistenceException) suppressed;
+                        }
+                        return;
+                    }
+                }
             }
             // 3. 终态→unmark；非终态→入队 delayQueue（保留占位锁）由调度器异步重试
-            afterExecute(retryTask);
+            boolean requeued = afterExecute(retryTask, executionOwner);
+            if (!requeued) {
+                EXECUTION_OWNERS.remove(taskKey, executionOwner);
+            }
             // 4. 记录本次结果（状态以 DefaultInnovation 写入内存 task 的 status 为准）
             this.result = new TaskExecutionResult(resolveStatus(retryTask), businessResult);
         }

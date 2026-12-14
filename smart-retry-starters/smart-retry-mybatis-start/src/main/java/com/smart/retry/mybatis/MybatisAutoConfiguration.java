@@ -40,6 +40,7 @@ import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import javax.sql.DataSource;
+import java.util.UUID;
 /**
  * @author gwq
  */
@@ -54,6 +55,8 @@ public class MybatisAutoConfiguration extends CommonConfiguration
     private ApplicationContext applicationContext;
 
     private Environment environment;
+
+    private String instanceId;
 
     @Override
     public void setEnvironment(Environment environment) {
@@ -110,18 +113,7 @@ public class MybatisAutoConfiguration extends CommonConfiguration
 
     @Bean
     public RetryTaskHeart retryTaskHeart(RetryShardingRepo retryShardingRepo, SmartExecutorConfigure smartExecutorConfigure) {
-        String serverPort = environment.getProperty("server.port");
-        if (serverPort == null || serverPort.trim().isEmpty()) {
-            serverPort = "45678"; // 默认端口
-        }
-        
-        String ip = IpUtils.getIp();
-        if (ip == null) {
-            throw new IllegalArgumentException("Unable to determine server IP address");
-        }
-
-        String instanceId = ip + ":" + serverPort;
-        return new MybatisHeart(retryShardingRepo, instanceId, smartExecutorConfigure);
+        return new MybatisHeart(retryShardingRepo, resolveInstanceId(), smartExecutorConfigure);
     }
 
 
@@ -133,7 +125,23 @@ public class MybatisAutoConfiguration extends CommonConfiguration
 
     @Bean
     public RetryTaskAccess retryTaskAccess(RetryTaskRepo retryTaskRepo) {
-        return new MybatisAccess(retryTaskRepo);
+        return new MybatisAccess(retryTaskRepo, resolveInstanceId());
+    }
+
+    private String resolveInstanceId() {
+        if (instanceId != null) {
+            return instanceId;
+        }
+        String serverPort = environment.getProperty("server.port");
+        if (serverPort == null || serverPort.trim().isEmpty()) {
+            serverPort = "45678";
+        }
+        String ip = IpUtils.getIp();
+        if (ip == null) {
+            throw new IllegalArgumentException("Unable to determine server IP address");
+        }
+        instanceId = ip + ":" + serverPort + ":" + UUID.randomUUID();
+        return instanceId;
     }
     @Bean
     public HeartbeatContainer heartbeatContainer(RetryTaskHeart retryTaskHeart, SmartExecutorConfigure smartExecutorConfigure) {

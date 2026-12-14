@@ -51,10 +51,10 @@ public class ClaimTaskIT extends AbstractTest {
         long id = insertTask(RetryTaskStatus.WAITING.getCode(), 3, TEST_SHARDING);
 
         Date nextPlanTime = new Date(System.currentTimeMillis() + 60_000);
-        int first = retryTaskAccess.claimRetryTask(id, "ip-a", nextPlanTime, TEST_SHARDING);
+        int first = retryTaskAccess.claimRetryTask(id, "ip-a", nextPlanTime, TEST_SHARDING, 3);
         assertEquals("第一次认领应成功", 1, first);
 
-        int second = retryTaskAccess.claimRetryTask(id, "ip-b", nextPlanTime, TEST_SHARDING);
+        int second = retryTaskAccess.claimRetryTask(id, "ip-b", nextPlanTime, TEST_SHARDING, 2);
         assertEquals("第二次认领应失败（状态已为 RUNNING）", 0, second);
 
         // 重读 DB 断言
@@ -70,7 +70,7 @@ public class ClaimTaskIT extends AbstractTest {
     @Test
     public void claimRetryTask_successTask_shouldReturnZero() {
         long id = insertTask(RetryTaskStatus.SUCCESS.getCode(), 3, TEST_SHARDING);
-        int claimed = retryTaskAccess.claimRetryTask(id, "ip", new Date(), TEST_SHARDING);
+        int claimed = retryTaskAccess.claimRetryTask(id, "ip", new Date(), TEST_SHARDING, 3);
         assertEquals("SUCCESS 终态任务认领应失败", 0, claimed);
     }
 
@@ -80,7 +80,7 @@ public class ClaimTaskIT extends AbstractTest {
     @Test
     public void claimRetryTask_exhaustedRetryNum_shouldReturnZero() {
         long id = insertTask(RetryTaskStatus.WAITING.getCode(), 0, TEST_SHARDING);
-        int claimed = retryTaskAccess.claimRetryTask(id, "ip", new Date(), TEST_SHARDING);
+        int claimed = retryTaskAccess.claimRetryTask(id, "ip", new Date(), TEST_SHARDING, 0);
         assertEquals("retry_num=0 的任务认领应失败", 0, claimed);
     }
 
@@ -90,7 +90,7 @@ public class ClaimTaskIT extends AbstractTest {
     @Test
     public void claimRetryTask_wrongShardingKey_shouldReturnZero() {
         long id = insertTask(RetryTaskStatus.WAITING.getCode(), 3, TEST_SHARDING);
-        int claimed = retryTaskAccess.claimRetryTask(id, "ip", new Date(), TEST_SHARDING + 1);
+        int claimed = retryTaskAccess.claimRetryTask(id, "ip", new Date(), TEST_SHARDING + 1, 3);
         assertEquals("sharding_key 不符认领应失败", 0, claimed);
 
         // 任务应保持原状态（未被篡改）

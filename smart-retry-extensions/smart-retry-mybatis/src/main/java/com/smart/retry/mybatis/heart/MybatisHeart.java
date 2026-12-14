@@ -14,6 +14,7 @@ import org.springframework.util.CollectionUtils;
 import java.util.Date;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 /**
@@ -30,6 +31,16 @@ public class MybatisHeart implements RetryTaskHeart {
     private String instanceId;
 
     private SmartExecutorConfigure smartExecutorConfigure;
+
+    private final Object lifecycleMonitor = new Object();
+
+    private final Object shardingRefreshMonitor = new Object();
+
+    private final AtomicBoolean stopped = new AtomicBoolean(false);
+
+    private volatile Thread heartbeatThread;
+
+    private volatile Thread scrambleDeadShardingThread;
 
 
 
@@ -49,6 +60,9 @@ public class MybatisHeart implements RetryTaskHeart {
      */
     @Override
     public void initHeart() {
+        if (stopped.get()) {
+            return;
+        }
         String instanceId = getInstanceId();
         //1.初始化时先更新当前实例的心跳
         retryShardingRepo.updateLastHeartbeat(instanceId, 1);
@@ -77,14 +91,19 @@ public class MybatisHeart implements RetryTaskHeart {
 
             int interval = smartExecutorConfigure.getHealth().getInterval();
 
-            while (SmartRetryExit.isExit()) {
+            while (SmartRetryExit.isExit() && !stopped.get()) {
                 try {
                     TimeUnit.SECONDS.sleep(interval);
+                    if (stopped.get()) {
+                        return;
+                    }
                     int heartBeatCount = retryShardingRepo.updateLastHeartbeat(instanceId, 1);
                     if (LOGGER.isDebugEnabled()) {
                         LOGGER.debug("[MybatisHeart#heartBeat] heart beat success, instanceId:{}, heartBeatCount:{}", instanceId, heartBeatCount);
                     }
-
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    return;
                 } catch (Exception e) {
                     LOGGER.error("[MybatisHeart#heartBeat] heart beat error，instanceId:{}", instanceId, e);
                 }
@@ -99,28 +118,43 @@ public class MybatisHeart implements RetryTaskHeart {
 
             int timeout = smartExecutorConfigure.getHealth().getTimeout();
             int scanInterval = smartExecutorConfigure.getHealth().getScanInterval();
-            while (SmartRetryExit.isExit()) {
+            while (SmartRetryExit.isExit() && !stopped.get()) {
                 try {
                     TimeUnit.SECONDS.sleep(scanInterval);
-                    int shardingCount = retryShardingRepo.scrambleDeadSharding(instanceId, 1,timeout);
-                    List<RetryShardingDO> retryShardingDOS = retryShardingRepo.selectByInstanceId(instanceId);
-                    if (CollectionUtils.isEmpty(retryShardingDOS)) {
-                        initHeart();
-                        continue;
+                    if (stopped.get()) {
+                        return;
                     }
-                    if(shardingCount > 0){
-                        List<Long> existShardingIds = retryShardingDOS.stream().map(retryShardingDO -> {
-                            return retryShardingDO.getId();
-                        }).collect(Collectors.toList());
-                        ShardingContextHolder.initShardingIndex(existShardingIds);
-                    }
-
-                    if (LOGGER.isDebugEnabled()) {
-                        LOGGER.debug("[MybatisHeart#scrambleDeadSharding] scrambleDeadSharding success, instanceId:{}, shardingCount:{}", instanceId, shardingCount);
-                    }
+                    refreshShardings(instanceId, timeout);
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    return;
                 } catch (Exception e) {
                     LOGGER.error("[MybatisHeart#scrambleDeadSharding] scrambleDeadSharding error，instanceId:{}", instanceId, e);
                 }
+            }
+        }
+    }
+
+    private void refreshShardings(String instanceId, int timeout) {
+        synchronized (shardingRefreshMonitor) {
+            if (stopped.get()) {
+                return;
+            }
+            int shardingCount = retryShardingRepo.scrambleDeadSharding(instanceId, 1, timeout);
+            List<RetryShardingDO> retryShardingDOS = retryShardingRepo.selectByInstanceId(instanceId);
+            if (stopped.get()) {
+                return;
+            }
+            if (CollectionUtils.isEmpty(retryShardingDOS)) {
+                initHeart();
+                return;
+            }
+            List<Long> existShardingIds = retryShardingDOS.stream()
+                    .map(RetryShardingDO::getId)
+                    .collect(Collectors.toList());
+            ShardingContextHolder.initShardingIndex(existShardingIds);
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug("[MybatisHeart#scrambleDeadSharding] scrambleDeadSharding success, instanceId:{}, shardingCount:{}", instanceId, shardingCount);
             }
         }
     }
@@ -132,9 +166,18 @@ public class MybatisHeart implements RetryTaskHeart {
 
     @Override
     public void heartBeat() {
-        Thread heartbeatThread = new Thread(new HeartbeatTask());
-        heartbeatThread.setDaemon(true);
-        heartbeatThread.start();
+        if (stopped.get()) {
+            return;
+        }
+        Thread thread = new Thread(new HeartbeatTask(), "smart-retry-heartbeat-" + getInstanceId());
+        thread.setDaemon(true);
+        synchronized (lifecycleMonitor) {
+            if (stopped.get() || heartbeatThread != null) {
+                return;
+            }
+            heartbeatThread = thread;
+            thread.start();
+        }
 
     }
 
@@ -143,8 +186,62 @@ public class MybatisHeart implements RetryTaskHeart {
      */
     @Override
     public void scrambleDeadSharding() {
-        Thread scrambleDeadShardingThread = new Thread(new ScrambleDeadShardingTask());
-        scrambleDeadShardingThread.setDaemon(true);
-        scrambleDeadShardingThread.start();
+        if (stopped.get()) {
+            return;
+        }
+        Thread thread = new Thread(new ScrambleDeadShardingTask(),
+                "smart-retry-sharding-scan-" + getInstanceId());
+        thread.setDaemon(true);
+        synchronized (lifecycleMonitor) {
+            if (stopped.get() || scrambleDeadShardingThread != null) {
+                return;
+            }
+            scrambleDeadShardingThread = thread;
+            thread.start();
+        }
     }
+
+    @Override
+    public void destroy() {
+        stopped.set(true);
+        Thread scrambleThread;
+        Thread beatThread;
+        synchronized (lifecycleMonitor) {
+            scrambleThread = scrambleDeadShardingThread;
+            beatThread = heartbeatThread;
+        }
+        if (scrambleThread != null) {
+            scrambleThread.interrupt();
+        }
+        if (beatThread != null) {
+            beatThread.interrupt();
+        }
+        awaitTermination(scrambleThread);
+        awaitTermination(beatThread);
+        synchronized (lifecycleMonitor) {
+            scrambleDeadShardingThread = null;
+            heartbeatThread = null;
+        }
+    }
+
+    private static void awaitTermination(Thread thread) {
+        if (thread == null || thread == Thread.currentThread()) {
+            return;
+        }
+        boolean interrupted = false;
+        try {
+            while (thread.isAlive()) {
+                try {
+                    thread.join();
+                } catch (InterruptedException exception) {
+                    interrupted = true;
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
 }

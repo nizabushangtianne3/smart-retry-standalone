@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 并发认领测试专用监听器。
  *
  * <p>与 {@link DefaultInnovationConcurrencyIT} 配合：统计 {@code consume} 实际执行次数，
- * 用于验证 DB 乐观锁 CAS 保证业务方法至多被执行一次。
+ * 用于验证 DB 乐观锁 CAS 保证同一时刻只有一个有效认领。
  *
  * @Author xiaoqiang
  * @Version ConcurrencyRetryListener.java, v 0.1 2026年08月28日 xiaoqiang

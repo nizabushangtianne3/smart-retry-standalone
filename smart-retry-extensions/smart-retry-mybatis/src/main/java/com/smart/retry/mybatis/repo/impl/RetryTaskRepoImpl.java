@@ -2,6 +2,8 @@ package com.smart.retry.mybatis.repo.impl;
 
 import com.google.common.collect.Lists;
 import com.smart.retry.common.constant.RetryTaskStatus;
+import com.smart.retry.common.exception.DuplicateActiveRetryTaskException;
+import com.smart.retry.common.exception.RetryException;
 import com.smart.retry.common.utils.IpUtils;
 import com.smart.retry.core.ShardingContextHolder;
 import com.smart.retry.mybatis.dao.RetryTaskDao;
@@ -10,10 +12,13 @@ import com.smart.retry.mybatis.entity.query.RetryTaskQuery;
 import com.smart.retry.mybatis.repo.RetryTaskRepo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.BeanUtils;
 import org.springframework.util.CollectionUtils;
 
+import java.sql.SQLException;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * @Author xiaoqiang
@@ -33,23 +38,65 @@ public class RetryTaskRepoImpl implements RetryTaskRepo {
     @Override
     public long saveRetryTask(RetryTaskDO retryTask) {
         String uniqueKey = retryTask.getUniqueKey();
+        String taskCode = retryTask.getTaskCode();
+        if (taskCode == null || taskCode.isEmpty() || taskCode.length() > 128) {
+            throw new RetryException("taskCode must contain 1 to 128 characters");
+        }
+        if (uniqueKey != null && uniqueKey.length() > 64) {
+            throw new RetryException("uniqueKey must contain at most 64 characters");
+        }
         RetryTaskQuery retryTaskQuery = new RetryTaskQuery();
-        retryTaskQuery.setUniqueKey(uniqueKey);
+        retryTaskQuery.setActiveDedupKey(uniqueKey == null
+                ? null : taskCode + ":" + uniqueKey);
         retryTask.setShardingKey(ShardingContextHolder.getRandomShardingIndex());
-        retryTaskQuery.setTaskCode(retryTask.getTaskCode());
-        retryTaskQuery.setStatusList(Lists.newArrayList(RetryTaskStatus.WAITING.getCode(),
-                RetryTaskStatus.RUNNING.getCode()));
-        List<RetryTaskDO> retryTaskList = retryTaskDao.selectByQuery(retryTaskQuery);
+        retryTaskQuery.setLimit(1);
+        // SQL 的 NULL 不等于自身，NULL unique_key 没有可识别的业务幂等语义。
+        // 必须跳过复用查询，否则 MyBatis 不生成 unique_key 条件，可能复用任意活动任务。
+        List<RetryTaskDO> retryTaskList = uniqueKey == null
+                ? Lists.newArrayList()
+                : retryTaskDao.selectByQuery(retryTaskQuery);
         if (retryTaskList.size() > 0) {
-            logger.warn("[RetryTaskRepoImpl-saveRetryTask]uniqueKey:{} already exists, skip insert", uniqueKey);
-            return -1;
+            RetryTaskDO existingTask = retryTaskList.get(0);
+            Long existingTaskId = existingTask.getId();
+            BeanUtils.copyProperties(existingTask, retryTask);
+            logger.info("[RetryTaskRepoImpl-saveRetryTask] uniqueKey:{} already exists, reuse taskId:{}",
+                    uniqueKey, existingTaskId);
+            return existingTaskId;
         }
         //long nextTime = System.currentTimeMillis() + retryTask.getDelaySecond() * 1000;
         //retryTask.setNextPlanTime(new Date(nextTime));
         retryTask.setOriginRetryNum(retryTask.getRetryNum());
         retryTask.setCreator(IpUtils.getIp());
-        retryTaskDao.insert(retryTask);
+        try {
+            retryTaskDao.insert(retryTask);
+        } catch (RuntimeException exception) {
+            if (isUniqueConstraintViolation(exception)) {
+                throw new DuplicateActiveRetryTaskException(
+                        retryTask.getTaskCode(), uniqueKey, exception);
+            }
+            throw exception;
+        }
         return retryTask.getId();
+    }
+
+    private boolean isUniqueConstraintViolation(Throwable exception) {
+        Throwable current = exception;
+        while (current != null) {
+            if (current instanceof SQLException) {
+                SQLException sqlException = (SQLException) current;
+                String message = sqlException.getMessage();
+                boolean activeDedupViolation = message != null
+                        && (message.toLowerCase(Locale.ROOT).contains("uk_retry_task_active_dedup")
+                        || message.toLowerCase(Locale.ROOT).contains("active_dedup_key"));
+                if (activeDedupViolation && ("23505".equals(sqlException.getSQLState())
+                        || sqlException.getErrorCode() == 1062
+                        || sqlException.getErrorCode() == 1)) {
+                    return true;
+                }
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     @Override
@@ -62,13 +109,18 @@ public class RetryTaskRepoImpl implements RetryTaskRepo {
             return 0;
         }
 
-        return retryTaskDao.update(retryTask);
+        // 通用更新不是 CAS 路径；先补齐完整快照，避免缺省 primitive 字段把活动键误算为终态。
+        BeanUtils.copyProperties(retryTask, oldTask);
+        return retryTaskDao.update(oldTask);
     }
 
     @Override
     public int claimRetryTask(RetryTaskDO retryTask) {
         // 关键：单条原子 UPDATE 直接透传，禁止先 selectById 再 update，
         // 否则在"读取状态 -> 更新"之间会引入 TOCTOU 竞态窗口。
+        if (retryTask.getExpectedRetryNum() == null) {
+            throw new IllegalArgumentException("认领重试任务必须提供期望剩余次数");
+        }
         return retryTaskDao.claimTask(retryTask);
     }
 
@@ -87,10 +139,28 @@ public class RetryTaskRepoImpl implements RetryTaskRepo {
     }
 
     @Override
+    public int disableInvalidRetryTask(RetryTaskDO retryTask) {
+        return retryTaskDao.disableInvalidTask(retryTask);
+    }
+
+    @Override
     public int reviveDeadRetryTask(Long id, Date deadTaskTime) {
         // 关键：单条原子 UPDATE 直接透传，禁止先查后改，
-        // 守卫 status = 1 + gmt_modified，防止复活已终态任务或覆盖刚写入的终态。
-        return retryTaskDao.reviveTask(id, deadTaskTime);
+        // 守卫 status = 1 + 数据库时钟超时阈值，防止 JVM/DB 时钟偏差造成误复活。
+        return retryTaskDao.reviveTask(id, deadTaskTime,
+                deadTimeoutSeconds(deadTaskTime, System.currentTimeMillis()));
+    }
+
+    private static int deadTimeoutSeconds(Date deadTaskTime, long currentTimeMillis) {
+        if (deadTaskTime == null) {
+            throw new IllegalArgumentException("deadTaskTime must not be null");
+        }
+        long timeoutMillis = Math.max(0L, currentTimeMillis - deadTaskTime.getTime());
+        long timeoutSeconds = (timeoutMillis + 999L) / 1000L;
+        if (timeoutSeconds > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("deadTaskTime is outside supported range");
+        }
+        return (int) timeoutSeconds;
     }
 
     @Override
@@ -110,6 +180,7 @@ public class RetryTaskRepoImpl implements RetryTaskRepo {
         long currentTime = System.currentTimeMillis();
         //Date deadTaskTime = new Date(currentTime - maxExecuteTime * 1000);
         query.setDeadTaskTime(deadTaskTime);
+        query.setTimeoutSeconds(deadTimeoutSeconds(deadTaskTime, currentTime));
         query.setShardingKeyList(shardingKeyList);
         query.setStatusList(Lists.newArrayList(RetryTaskStatus.RUNNING.getCode()));
         query.setOffset(0);
@@ -145,6 +216,12 @@ public class RetryTaskRepoImpl implements RetryTaskRepo {
 
     @Override
     public List<RetryTaskDO> listAllWaitingRetryTask(Date maxNextPlanTime, int limit) {
+        return listAllWaitingRetryTaskAfter(maxNextPlanTime, null, null, limit);
+    }
+
+    @Override
+    public List<RetryTaskDO> listAllWaitingRetryTaskAfter(Date maxNextPlanTime, Date cursorNextPlanTime,
+                                                           Long cursorId, int limit) {
         RetryTaskQuery query = new RetryTaskQuery();
         //如果获取不到分区，则返回空列表，不执行任何重试任务
         List<Long> shardingKeyList = ShardingContextHolder.shardingIndex();
@@ -155,6 +232,9 @@ public class RetryTaskRepoImpl implements RetryTaskRepo {
         query.setStatusList(Lists.newArrayList(RetryTaskStatus.WAITING.getCode(), RetryTaskStatus.FAIL.getCode()));
         query.setMinRetryNum(1);
         query.setMaxNextPlanTime(maxNextPlanTime != null ? maxNextPlanTime : new Date());
+        query.setCursorNextPlanTime(cursorNextPlanTime);
+        query.setCursorId(cursorId);
+        query.setScheduleOrder(true);
         query.setOffset(0);
         query.setLimit(limit);
         return retryTaskDao.selectByQuery(query);

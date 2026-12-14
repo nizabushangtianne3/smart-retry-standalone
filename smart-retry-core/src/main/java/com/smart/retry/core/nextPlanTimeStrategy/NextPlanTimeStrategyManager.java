@@ -1,6 +1,7 @@
 package com.smart.retry.core.nextPlanTimeStrategy;
 
 import com.smart.retry.common.constant.NextPlanTimeStrategyEnum;
+import com.smart.retry.common.exception.RetryException;
 import com.smart.retry.common.model.RetryTask;
 
 import java.util.Date;
@@ -14,19 +15,39 @@ public class NextPlanTimeStrategyManager {
 
     public static Date nextTime(RetryTask retryTask){
         NextPlanTimeStrategyEnum retryTypeEnum = NextPlanTimeStrategyEnum.getByCode(retryTask.getNextPlanTimeStrategy());
-        NextPlanTimeStrategy nextPlanTimeStrategy = null;
-        if (retryTypeEnum == null) {
-            nextPlanTimeStrategy = new FixedNextPlanTimeStrategy();
-        } else if (retryTypeEnum.getCode() == NextPlanTimeStrategyEnum.FIXED.getCode()) {
-            nextPlanTimeStrategy = new FixedNextPlanTimeStrategy();
-        } else if (retryTypeEnum.getCode() == NextPlanTimeStrategyEnum.INCREMENTING.getCode()) {
-            nextPlanTimeStrategy = new IncrementingNextPlanTimeStrategy();
-        } else if (retryTypeEnum.getCode()==NextPlanTimeStrategyEnum.BACKOFF.getCode()) {
-            nextPlanTimeStrategy = new BackOffNextPlanTimeStrategy();
-        } else {
-            nextPlanTimeStrategy = new FibonacciNextPlanTimeStrategy();
+        if (retryTypeEnum == null || retryTypeEnum == NextPlanTimeStrategyEnum.FIXED) {
+            return new FixedNextPlanTimeStrategy().nextExecuteTime(retryTask);
         }
-        Date nextPlanTime = nextPlanTimeStrategy.nextExecuteTime(retryTask);
-        return nextPlanTime;
+        return switch (retryTypeEnum) {
+            case INCREMENTING -> new IncrementingNextPlanTimeStrategy().nextExecuteTime(retryTask);
+            case BACKOFF -> new BackOffNextPlanTimeStrategy().nextExecuteTime(retryTask);
+            case FIBONACCI -> new FibonacciNextPlanTimeStrategy().nextExecuteTime(retryTask);
+            case FIXED -> throw new IllegalStateException("unreachable");
+        };
+    }
+
+    static long attempt(RetryTask retryTask) {
+        if (retryTask.getOriginRetryNum() == null || retryTask.getRetryNum() == null
+                || retryTask.getOriginRetryNum() <= 0 || retryTask.getRetryNum() < 0
+                || retryTask.getRetryNum() > retryTask.getOriginRetryNum()) {
+            throw new RetryException("invalid retry counters, taskId: " + retryTask.getId());
+        }
+        return (long) retryTask.getOriginRetryNum() - retryTask.getRetryNum() + 1L;
+    }
+
+    static Date nextTime(RetryTask retryTask, long intervalMultiplier) {
+        if (retryTask.getNextPlanTime() == null || retryTask.getIntervalSecond() == null
+                || retryTask.getIntervalSecond() <= 0 || intervalMultiplier <= 0) {
+            throw new RetryException("invalid retry schedule, taskId: " + retryTask.getId());
+        }
+        try {
+            long delayMillis = Math.multiplyExact(
+                    Math.multiplyExact(retryTask.getIntervalSecond(), 1000L), intervalMultiplier);
+            long scheduleBase = Math.max(System.currentTimeMillis(), retryTask.getNextPlanTime().getTime());
+            return new Date(Math.addExact(scheduleBase, delayMillis));
+        } catch (ArithmeticException exception) {
+            throw new RetryException("retry schedule overflows supported time range, taskId: "
+                    + retryTask.getId(), exception);
+        }
     }
 }

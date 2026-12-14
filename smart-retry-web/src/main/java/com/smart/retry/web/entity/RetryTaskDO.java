@@ -41,7 +41,7 @@ public class RetryTaskDO extends BaseEntity {
 
     private int retryNum;
 
-    private int originRetryNum;
+    private Integer originRetryNum;
 
     private String creator;
 
@@ -157,11 +157,11 @@ public class RetryTaskDO extends BaseEntity {
         this.retryNum = retryNum;
     }
 
-    public int getOriginRetryNum() {
+    public Integer getOriginRetryNum() {
         return originRetryNum;
     }
 
-    public void setOriginRetryNum(int originRetryNum) {
+    public void setOriginRetryNum(Integer originRetryNum) {
         this.originRetryNum = originRetryNum;
     }
 

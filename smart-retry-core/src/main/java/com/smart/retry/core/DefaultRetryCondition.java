@@ -26,14 +26,15 @@ public class DefaultRetryCondition implements RetryCondition {
                 return false;
             }
             boolean retryFlag = judgeCanRetryByException();
-            if (retryFlag == true) {
-                retryAttemptContext.getCurrentMethodChain().setRetry(true);
+            if (retryFlag) {
+                MethodChain currentChain = retryAttemptContext.getCurrentMethodChain();
+                if (currentChain == null) {
+                    return false;
+                }
+                currentChain.setRetry(true);
                 //4 判断当前的方法是不是重试链的tail，如果不是tail不进行重试
                 boolean isLowest = checkChainException();
-                if (isLowest) {
-                    return true;
-                }
-                return false;
+                return isLowest;
             }
         }
         if (retryOccurType.equals(RetryOccurType.RESULT)) {
@@ -48,7 +49,6 @@ public class DefaultRetryCondition implements RetryCondition {
         return false;
     }
 
-
     /**
      * 判断存在异常情况下是否满足进行重试的条件
      *
@@ -60,6 +60,13 @@ public class DefaultRetryCondition implements RetryCondition {
 
         Class[] excludes = retryAttemptContext.getExcludes();
 
+        Class<? extends Throwable> throwableClass = retryAttemptContext.getThrowable().getClass();
+        for (Class exclude : excludes) {
+            if (exclude.isAssignableFrom(throwableClass)) {
+                return false;
+            }
+        }
+
         //如果这个参数是0，则所有的异常都需要注册重试任务
         boolean retryFlag = false;
         if (includes.length == 0 && excludes.length == 0) {
@@ -68,20 +75,11 @@ public class DefaultRetryCondition implements RetryCondition {
         }
         if (includes.length > 0) {
             for (Class includeEx : includes) {
-                if (includeEx.isAssignableFrom(retryAttemptContext.getThrowable().getClass())) {
+                if (includeEx.isAssignableFrom(throwableClass)) {
                     retryFlag = true;
                     break;
                 }
             }
-        }
-        if (includes.length == 0 && excludes.length > 0) {
-            boolean flag = true;
-            for (Class exclude : excludes) {
-                if (exclude.isAssignableFrom(retryAttemptContext.getThrowable().getClass())) {
-                    flag = false;
-                }
-            }
-            retryFlag = flag;
         }
 
         return retryFlag;
@@ -100,10 +98,7 @@ public class DefaultRetryCondition implements RetryCondition {
     private boolean checkChainException() {
         boolean retryFlag = false;
         MethodChain methodChainModel = RetrySnapshot.getChainByMethod(retryAttemptContext.getMethod());
-        if (methodChainModel.isRetry() && methodChainModel.isTail()) {
-            retryFlag = true;
-        }
-        return retryFlag;
+        return methodChainModel != null && methodChainModel.isRetry() && methodChainModel.isTail();
     }
 
 

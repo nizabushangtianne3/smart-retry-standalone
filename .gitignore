@@ -30,6 +30,8 @@ target/
 build/
 !**/src/main/**/build/
 !**/src/test/**/build/
+logs/
+project.build.directory_IS_UNDEFINED/
 
 ### VS Code ###
 .vscode/

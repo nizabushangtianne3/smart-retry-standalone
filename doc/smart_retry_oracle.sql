@@ -1,10 +1,12 @@
 -- ============================================================
 -- 文件：smart_retry_oracle.sql
 -- 描述：Smart-Retry 框架 Oracle 数据库建表脚本
--- 版本：1.0.0
+-- 版本：1.0.3
 -- 创建时间：2026-03-27
 -- 更新记录：
 --   2026-03-27 初始版本，包含 retry_sharding 和 retry_task 表
+--   2026-12-13 新增活动任务唯一索引及已有表升级步骤
+--   2026-12-14 统一活动任务字段维护与升级说明
 -- ============================================================
 -- 使用说明：
 -- 1. 本脚本用于创建 Smart-Retry 框架所需的数据库表结构
@@ -66,11 +68,11 @@ END;
 -- 创建 retry_task 表
 CREATE TABLE retry_task (
     id                      NUMBER(20)      NOT NULL,
-    gmt_create              DATE            NOT NULL,
+    gmt_create              TIMESTAMP(3)    NOT NULL,
     gmt_modified            TIMESTAMP(3)    NOT NULL,
     sharding_key            NUMBER(20)      NOT NULL,
     task_desc               VARCHAR2(128),
-    task_code               VARCHAR2(128),
+    task_code               VARCHAR2(128 CHAR),
     parameters              CLOB,
     attribute               CLOB,
     status                  NUMBER(3)       NOT NULL,
@@ -83,7 +85,8 @@ CREATE TABLE retry_task (
     executor                VARCHAR2(64),
     origin_retry_num        NUMBER(10),
     current_log_id          NUMBER(20),
-    unique_key              VARCHAR2(64),
+    unique_key              VARCHAR2(64 CHAR),
+    active_dedup_key        VARCHAR2(193 CHAR),
     next_plan_time_strategy NUMBER(10)
 );
 
@@ -101,6 +104,7 @@ CREATE INDEX idx_status_npt_rn ON retry_task (status, sharding_key,next_plan_tim
 CREATE INDEX idx_gmt_create_sk ON retry_task (gmt_create, sharding_key); -- 缩短索引名
 
 CREATE INDEX idx_unique_key ON retry_task (unique_key);
+CREATE UNIQUE INDEX uk_retry_task_active_dedup ON retry_task (active_dedup_key);
 
 -- 添加列注释
 COMMENT ON COLUMN retry_task.id IS 'ID';
@@ -122,6 +126,7 @@ COMMENT ON COLUMN retry_task.executor IS '执行者';
 COMMENT ON COLUMN retry_task.origin_retry_num IS '存放任务原始的次数';
 COMMENT ON COLUMN retry_task.current_log_id IS '当前运行日志id';
 COMMENT ON COLUMN retry_task.unique_key IS '唯一标识';
+COMMENT ON COLUMN retry_task.active_dedup_key IS '活动任务去重键，值为task_code:unique_key，终态为NULL';
 COMMENT ON COLUMN retry_task.next_plan_time_strategy IS '下次计划时间策略（对应 NextPlanTimeStrategyEnum 枚举）';
 
 -- 添加表注释
@@ -147,12 +152,51 @@ END;
 -- 3. retry_task.idx_next_plan_time: 下次执行时间索引，用于任务调度
 -- 4. retry_task.idx_status_npt_rn: 状态-分片键-下次执行时间-重试次数联合索引，用于任务分片查询
 -- 5. retry_task.idx_gmt_create_sk: 创建时间-分片键索引，用于时间范围查询
--- 6. retry_task.idx_unique_key: 唯一标识索引，用于任务去重
+-- 6. retry_task.idx_unique_key: 业务唯一标识普通索引，用于查询与历史排查
+-- 7. retry_task.uk_retry_task_active_dedup: active_dedup_key 单列唯一索引
+--    保证同一 task_code + unique_key 只有一个活动任务；终态将 active_dedup_key 置 NULL 后可开启下一轮。
+--    Oracle 不索引全 NULL 单列键，多个已释放的 NULL 不冲突。
+--    Oracle 将空字符串视为 NULL：task_code 或 unique_key 为空时，此约束不能替代应用的非空校验。
 -- ============================================================
 -- 序列和触发器说明：
 -- 1. seq_retry_sharding_id: retry_sharding 表自增序列，起始值 1
 -- 2. trg_retry_sharding_id_autoinc: retry_sharding 表自增触发器
 -- 3. seq_retry_task_id: retry_task 表自增序列，起始值 1094（与 MySQL 保持一致）
--- 4. trg_retry_task_id_autoinc: retry_task 表自增触发器
+-- 4. trg_retry_task_id_autoinc: retry_task 表自增触发器；Mapper 先取 NEXTVAL 并显式插入 id，触发器不会再取第二次
 -- ============================================================
 -- 结束
+
+-- ============================================================
+-- 已有 1.0.x 表升级（完整新环境无需执行）
+-- 前置：备份并人工清理同一 task_code + unique_key 的多个活动任务。
+-- 活动任务定义：status IN (0,1)，或 status=3 且 retry_num>0。
+-- 创建唯一索引前，确保每个业务键至多保留一个这样的任务。
+-- Oracle 11g 不支持 IF NOT EXISTS，重复执行建表/索引语句会报错，属于预期保护。
+-- 升级前停止任务写入并备份；DATE 转 TIMESTAMP 属于在线重写，须按生产变更窗口执行。
+-- 若 active_dedup_key 已存在，跳过下方 ADD，仅执行 MODIFY 和注释。
+-- ============================================================
+-- ALTER TABLE retry_task ADD (active_dedup_key VARCHAR2(193 CHAR));
+-- COMMENT ON COLUMN retry_task.active_dedup_key IS '活动任务去重键，值为task_code:unique_key，终态为NULL';
+-- ALTER TABLE retry_task MODIFY (
+--     gmt_create TIMESTAMP(3),
+--     task_code VARCHAR2(128 CHAR),
+--     unique_key VARCHAR2(64 CHAR),
+--     active_dedup_key VARCHAR2(193 CHAR)
+-- );
+-- UPDATE retry_task
+-- SET active_dedup_key = CASE
+--     WHEN (status IN (0,1) OR (status = 3 AND retry_num > 0))
+--         AND task_code IS NOT NULL AND unique_key IS NOT NULL
+--     THEN SUBSTR(task_code, 1, 128) || ':' || SUBSTR(unique_key, 1, 64)
+--     ELSE NULL END;
+-- COMMIT;
+-- CREATE UNIQUE INDEX uk_retry_task_active_dedup ON retry_task (active_dedup_key);
+--
+-- 发现仍遗留重复活动任务的检查（必须返回 0 行后再创建唯一索引）：
+-- SELECT task_code, unique_key, COUNT(*) AS duplicate_count
+-- FROM retry_task
+-- WHERE unique_key IS NOT NULL
+--   AND task_code IS NOT NULL
+--   AND (status IN (0,1) OR (status = 3 AND retry_num > 0))
+-- GROUP BY task_code, unique_key
+-- HAVING COUNT(*) > 1;

@@ -1,14 +1,16 @@
 -- ============================================================
 -- 文件：smart_retry_pg.sql
 -- 描述：Smart-Retry 框架 PostgreSQL 数据库建表脚本
--- 版本：1.0.0
+-- 版本：1.0.3
 -- 创建时间：2026-03-27
 -- 更新记录：
 --   2026-03-27 初始版本，包含 retry_sharding 和 retry_task 表
+--   2026-12-13 新增活动任务唯一索引及已有表升级步骤
+--   2026-12-14 统一活动任务字段维护与升级说明
 -- ============================================================
 -- 使用说明：
 -- 1. 本脚本用于创建 Smart-Retry 框架所需的数据库表结构
--- 2. 请在 PostgreSQL 9.6 或更高版本中执行
+-- 2. 请在 PostgreSQL 10 或更高版本中执行
 -- 3. 执行前请确保有足够的权限创建表、索引等对象
 -- 4. 建议在生产环境执行前在测试环境验证
 -- 5. PostgreSQL 使用 GENERATED ALWAYS AS IDENTITY 实现自增，兼容性较好
@@ -68,6 +70,7 @@ CREATE TABLE retry_task (
     origin_retry_num INTEGER,
     current_log_id BIGINT,
     unique_key VARCHAR(64),
+    active_dedup_key VARCHAR(193),
     next_plan_time_strategy INTEGER
 );
 
@@ -94,6 +97,7 @@ COMMENT ON COLUMN retry_task.executor IS '执行者';
 COMMENT ON COLUMN retry_task.origin_retry_num IS '存放任务原始的次数';
 COMMENT ON COLUMN retry_task.current_log_id IS '当前运行日志id';
 COMMENT ON COLUMN retry_task.unique_key IS '唯一标识';
+COMMENT ON COLUMN retry_task.active_dedup_key IS '活动任务去重键，值为task_code:unique_key，终态为NULL';
 COMMENT ON COLUMN retry_task.next_plan_time_strategy IS '下次计划时间策略（对应 NextPlanTimeStrategyEnum 枚举）';
 
 -- 4. 创建索引
@@ -102,6 +106,7 @@ CREATE INDEX idx_status_sharding_key_next_plan_time_retry_num
     ON retry_task (status,sharding_key, next_plan_time, retry_num);
 CREATE INDEX IF NOT EXISTS idx_retry_task_gmt_create_sharding_key ON retry_task(gmt_create, sharding_key);
 CREATE INDEX IF NOT EXISTS idx_unique_key ON retry_task(unique_key);
+CREATE UNIQUE INDEX uk_retry_task_active_dedup ON retry_task(active_dedup_key);
 
 -- ============================================================
 -- 索引说明：
@@ -111,7 +116,34 @@ CREATE INDEX IF NOT EXISTS idx_unique_key ON retry_task(unique_key);
 -- 4. retry_task.idx_status_sharding_key_next_plan_time_retry_num:
 --    状态-分片键-下次执行时间-重试次数联合索引，用于任务分片查询
 -- 5. idx_retry_task_gmt_create_sharding_key: 创建时间-分片键索引，用于时间范围查询
--- 6. idx_unique_key: 唯一标识索引，用于任务去重
+-- 6. idx_unique_key: 业务唯一标识普通索引，用于查询与历史排查
+-- 7. uk_retry_task_active_dedup: active_dedup_key 单列唯一索引
+--    保证同一 task_code + unique_key 只有一个活动任务；终态将 active_dedup_key 置 NULL 后可开启下一轮。
+--    PostgreSQL 唯一索引默认 NULLS DISTINCT，多个已释放的 NULL 不冲突。
 -- 注意：PostgreSQL 支持 CREATE INDEX IF NOT EXISTS 语法，避免重复创建
 -- ============================================================
+
+-- ============================================================
+-- 已有 1.0.x 表升级（完整新环境无需执行）
+-- 前置：备份并人工清理同一 task_code + unique_key 的多个活动任务。
+-- 活动任务定义：status IN (0,1)，或 status=3 且 retry_num>0。
+-- 创建唯一索引前，确保每个业务键至多保留一个这样的任务。
+-- ============================================================
+-- ALTER TABLE retry_task ADD COLUMN active_dedup_key VARCHAR(193);
+-- COMMENT ON COLUMN retry_task.active_dedup_key IS '活动任务去重键，值为task_code:unique_key，终态为NULL';
+-- UPDATE retry_task
+-- SET active_dedup_key = CASE
+--     WHEN status IN (0,1) OR (status = 3 AND retry_num > 0)
+--     THEN LEFT(task_code, 128) || ':' || LEFT(unique_key, 64)
+--     ELSE NULL END;
+-- CREATE UNIQUE INDEX uk_retry_task_active_dedup ON retry_task(active_dedup_key);
+--
+-- 发现仍遗留重复活动任务的检查（必须返回 0 行后再创建唯一索引）：
+-- SELECT task_code, unique_key, COUNT(*) AS duplicate_count
+-- FROM retry_task
+-- WHERE unique_key IS NOT NULL
+--   AND (status IN (0,1) OR (status = 3 AND retry_num > 0))
+-- GROUP BY task_code, unique_key
+-- HAVING COUNT(*) > 1;
+-- PostgreSQL 10 及以上默认 NULLS DISTINCT；无需 NULLS NOT DISTINCT。
 -- 结束

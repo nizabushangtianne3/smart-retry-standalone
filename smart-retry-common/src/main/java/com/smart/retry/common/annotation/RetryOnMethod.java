@@ -23,7 +23,7 @@ public @interface RetryOnMethod {
 
     /**
      * 指定的异常会进行重试，如果不配置 所有的异常会重试
-     * 不能和{exclude} 有重叠的异常类型配置
+     * 如果同时配置 include 与 exclude，exclude 优先生效
      * @return exception types to retry
      */
     Class<? extends Throwable>[] include() default {};
@@ -31,7 +31,7 @@ public @interface RetryOnMethod {
 
     /**
      * 指定重试的异常，如果不配置，所有的异常都会重试，如果配置，在配置中的异常不会重试。
-     * 不能和 {include} 有重叠的异常类型配置
+     * 如果同时配置 include 与 exclude，exclude 优先生效
      * @return exception types not to retry
      */
     Class<? extends Throwable>[] exclude() default {};

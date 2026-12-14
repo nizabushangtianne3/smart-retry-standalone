@@ -43,7 +43,7 @@
         </el-table-column>
         <el-table-column label="操作" fixed="right" width="180">
           <template #default="{ row }">
-            <el-button link type="primary" size="small" @click="handleEdit(row)">编辑</el-button>
+            <el-button link type="primary" size="small" :disabled="row.status === 1" @click="handleEdit(row)">编辑</el-button>
             <el-button link type="danger" size="small" @click="handleDelete(row)">删除</el-button>
           </template>
         </el-table-column>
@@ -66,7 +66,7 @@
     <el-dialog v-model="editDialogVisible" title="编辑实例" width="500px">
       <el-form :model="editForm" :rules="editRules" ref="editFormRef" label-width="100px">
         <el-form-item label="实例ID" prop="instanceId">
-          <el-input v-model="editForm.instanceId" placeholder="格式: ip:port" />
+          <el-input v-model="editForm.instanceId" placeholder="格式: ip:port:启动UUID" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -104,7 +104,11 @@ const editForm = reactive({
 const editRules = {
   instanceId: [
     { required: true, message: '请输入实例ID', trigger: 'blur' },
-    { pattern: /^\d+\.\d+\.\d+\.\d+:\d+$/, message: '格式必须为ip:port', trigger: 'blur' }
+    {
+      pattern: /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d):(?:6553[0-5]|655[0-2]\d|65[0-4]\d{2}|6[0-4]\d{3}|[1-5]\d{4}|[1-9]\d{0,3})(?:[:@#][0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})?$/,
+      message: '必须是合法IPv4:端口，可附加启动UUID',
+      trigger: 'blur'
+    }
   ]
 }
 
@@ -116,7 +120,6 @@ const handleQuery = async () => {
     tableData.value = result.list
     total.value = result.total
   } catch (error) {
-    ElMessage.error('查询失败')
   } finally {
     loading.value = false
   }
@@ -151,7 +154,6 @@ const handleSubmitEdit = async () => {
       editDialogVisible.value = false
       handleQuery()
     } catch (error) {
-      ElMessage.error(error.message || '更新失败')
     } finally {
       submitLoading.value = false
     }
@@ -178,8 +180,7 @@ const handleDelete = (row) => {
               handleQuery()
               done()
             })
-            .catch((error) => {
-              ElMessage.error(error.message || '删除失败')
+            .catch(() => {
               instance.confirmButtonLoading = false
               instance.confirmButtonText = '确定删除'
             })

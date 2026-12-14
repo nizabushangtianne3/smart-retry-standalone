@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 smart-retry 是一个基于 Spring AOP 的轻量级重试框架，将重试任务与业务事务绑定，通过数据库持久化保证最终一致性。支持多实例自动接管、死信检测、历史清理等功能。
 
 - **GroupId**: `com.smart.retry`
-- **版本**: `${smart.retry.version}` (当前 1.0.1)
+- **版本**: `${smart.retry.version}` (当前 1.0.3)
 - **Java**: 17
 - **Spring Boot**: 3.3.5
 - **持久层**: MyBatis（支持 MySQL、PostgreSQL、Oracle）
@@ -31,7 +31,7 @@ mvn clean package -DskipTests
 mvn -pl smart-retry-web spring-boot:run
 
 # 启动 smart-retry-ui 前端开发服务器
-cd smart-retry-web/src/main/resources/smart-retry-ui && npm run dev
+cd smart-retry-web/src/main/resources/smart-retry-ui && pnpm dev
 ```
 
 ## 模块架构
@@ -74,10 +74,10 @@ smart-retry-common  ←  smart-retry-core  ←  smart-retry-extensions/smart-ret
 
 ### 调度模型（生产者-消费者）
 
-- **ProducerTask**（`SimpleContainer` 内部类）：按 `taskFindInterval` 间隔轮询 DB，获取待重试任务，提交到 `ArrayBlockingQueue`+`ThreadPoolExecutor`
+- **ProducerTask**（`SimpleContainer` 内部类）：按 `taskFindInterval` 间隔轮询 DB，将预加载窗口内的待重试任务加入 `DelayQueue`；`SchedulerThread` 到期后分发到消费者线程池
 - **ConsumerTask**：从队列取出任务，通过 `DefaultInnovation.invoke()` 反射调用目标方法/监听器
 - 队列满时 Producer 自适应退避（指数增长睡眠，上限 20 × baseSleep）
-- 任务去重通过 `RetryTaskCache.retryTasks`（ConcurrentHashMap，key = taskCode + uniqueKey）
+- 任务去重通过 `RetryTaskCache` 的同步内存集合，key = 数据库任务 ID
 
 ### AOP 拦截链（`@RetryOnMethod`）
 

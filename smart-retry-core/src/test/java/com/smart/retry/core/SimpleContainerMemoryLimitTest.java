@@ -2,12 +2,12 @@ package com.smart.retry.core;
 
 import com.smart.retry.common.model.RetryTask;
 import com.smart.retry.core.config.SmartExecutorConfigure;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
 import java.util.Date;
-import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.DelayQueue;
@@ -32,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SimpleContainerMemoryLimitTest {
 
     private static final int MAX = 100;
+    private SimpleContainer container;
 
     @BeforeEach
     void initContainerAndCleanState() throws Exception {
@@ -39,11 +40,17 @@ class SimpleContainerMemoryLimitTest {
         configure.setMaxInMemory(MAX);
 
         // enqueue / enqueueIfInWindow 不依赖 retryConfiguration，传 null 即可初始化静态 smartConfigure
-        new SimpleContainer(null, configure);
+        container = new SimpleContainer(null, configure);
 
+        setRunning(true);
         clearRetryTaskCache();
         clearDelayQueue();
         setPreloadWindowMs(0L);
+    }
+
+    @AfterEach
+    void tearDown() {
+        container.destroy();
     }
 
     // ========== enqueue：内存上限精确控制 ==========
@@ -62,6 +69,19 @@ class SimpleContainerMemoryLimitTest {
         assertFalse(SimpleContainer.enqueue(newTask("tc", "k1", -1000)));
         assertEquals(1, RetryTaskCache.size());
         assertEquals(1, delayQueueSize());
+    }
+
+    @Test
+    void enqueue_sameBusinessKeyDifferentIds_keepsIndependentSchedules() throws Exception {
+        RetryTask first = newTask("tc", "same-key", -1000);
+        first.setId(1L);
+        RetryTask second = newTask("tc", "same-key", -1000);
+        second.setId(2L);
+
+        assertTrue(SimpleContainer.enqueue(first));
+        assertTrue(SimpleContainer.enqueue(second));
+        assertEquals(2, RetryTaskCache.size());
+        assertEquals(2, delayQueueSize());
     }
 
     @Test
@@ -180,6 +200,27 @@ class SimpleContainerMemoryLimitTest {
         assertEquals(2, delayQueueSize());
     }
 
+    @Test
+    void enqueue_whenStopped_rejectsTask() throws Exception {
+        setRunning(false);
+
+        assertFalse(SimpleContainer.enqueue(newTask("tc", "stopped", -1000)));
+        assertEquals(0, RetryTaskCache.size());
+        assertEquals(0, delayQueueSize());
+    }
+
+    @Test
+    void afterExecute_nullNextPlanTime_releasesMark() {
+        RetryTask task = newTask("tc", "null-time", -1000);
+        task.setRetryNum(3);
+        task.setStatus(3);
+        task.setNextPlanTime(null);
+        RetryTaskCache.tryMark(SimpleContainer.getUniqueKey(task));
+
+        assertFalse(SimpleContainer.afterExecute(task));
+        assertEquals(0, RetryTaskCache.size());
+    }
+
     // ========== helpers ==========
 
     private RetryTask newTask(String taskCode, String uniqueKey, long nextPlanTimeOffsetMs) {
@@ -198,12 +239,8 @@ class SimpleContainerMemoryLimitTest {
         }
     }
 
-    private void clearRetryTaskCache() throws Exception {
-        Field field = RetryTaskCache.class.getDeclaredField("IN_MEMORY_TASKS");
-        field.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        Set<String> set = (Set<String>) field.get(null);
-        set.clear();
+    private void clearRetryTaskCache() {
+        RetryTaskCache.clear();
     }
 
     private void clearDelayQueue() throws Exception {
@@ -218,6 +255,12 @@ class SimpleContainerMemoryLimitTest {
         Field field = SimpleContainer.class.getDeclaredField("preloadWindowMs");
         field.setAccessible(true);
         field.setLong(null, ms);
+    }
+
+    private void setRunning(boolean value) throws Exception {
+        Field field = SimpleContainer.class.getDeclaredField("running");
+        field.setAccessible(true);
+        field.setBoolean(null, value);
     }
 
     private int delayQueueSize() throws Exception {

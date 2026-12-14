@@ -2,6 +2,7 @@ package com.smart.retry.mybatis.access;
 
 import com.smart.retry.common.RetryTaskAccess;
 import com.smart.retry.common.constant.RetryTaskStatus;
+import com.smart.retry.common.exception.RetryException;
 import com.smart.retry.common.model.RetryTask;
 import com.smart.retry.mybatis.entity.RetryTaskDO;
 import com.smart.retry.mybatis.repo.RetryTaskRepo;
@@ -29,13 +30,23 @@ public class MybatisAccess implements RetryTaskAccess {
 
     private RetryTaskRepo retryTaskRepo;
 
+    private String ownerInstanceId;
+
     public MybatisAccess(RetryTaskRepo retryTaskRepo) {
+        this(retryTaskRepo, null);
+    }
+
+    public MybatisAccess(RetryTaskRepo retryTaskRepo, String ownerInstanceId) {
         this.retryTaskRepo = retryTaskRepo;
+        this.ownerInstanceId = ownerInstanceId;
     }
 
 
     @Override
     public List<RetryTask> listDeadTask(int maxExecuteTime) {
+        if (maxExecuteTime <= 0) {
+            throw new RetryException("maxExecuteTime must be greater than 0");
+        }
         long currentTime = System.currentTimeMillis();
 
         Date deadTaskTime = new Date(currentTime - maxExecuteTime * 1000L);
@@ -80,7 +91,14 @@ public class MybatisAccess implements RetryTaskAccess {
 
     @Override
     public List<RetryTask> listRetryTask(Date maxNextPlanTime, int limit) {
-        List<RetryTaskDO> retryTaskDOS = retryTaskRepo.listAllWaitingRetryTask(maxNextPlanTime, limit);
+        return listRetryTaskAfter(maxNextPlanTime, null, null, limit);
+    }
+
+    @Override
+    public List<RetryTask> listRetryTaskAfter(Date maxNextPlanTime, Date cursorNextPlanTime,
+                                              Long cursorId, int limit) {
+        List<RetryTaskDO> retryTaskDOS = retryTaskRepo.listAllWaitingRetryTaskAfter(
+                maxNextPlanTime, cursorNextPlanTime, cursorId, limit);
         if (CollectionUtils.isEmpty(retryTaskDOS)) {
             return Collections.emptyList();
         }
@@ -95,13 +113,28 @@ public class MybatisAccess implements RetryTaskAccess {
 
     @Override
     public long saveRetryTask(RetryTask retryTask) {
-
-        long nextTime = System.currentTimeMillis() + retryTask.getDelaySecond() * 1000;
-        retryTask.setNextPlanTime(new Date(nextTime));
+        if (retryTask.getDelaySecond() == null || retryTask.getDelaySecond() <= 0) {
+            throw new RetryException("task delaySecond must be greater than 0");
+        }
+        try {
+            long delayMillis = Math.multiplyExact(retryTask.getDelaySecond(), 1000L);
+            retryTask.setNextPlanTime(new Date(System.currentTimeMillis() + delayMillis));
+        } catch (ArithmeticException exception) {
+            throw new RetryException("task delay exceeds supported time range", exception);
+        }
 
         RetryTaskDO retryTaskDO = new RetryTaskDO();
         BeanUtils.copyProperties(retryTask, retryTaskDO);
-       return retryTaskRepo.saveRetryTask(retryTaskDO);
+        long taskId = retryTaskRepo.saveRetryTask(retryTaskDO);
+        if (taskId > 0 && retryTaskDO.getId() != null) {
+            retryTask.setId(retryTaskDO.getId());
+            retryTask.setStatus(retryTaskDO.getStatus());
+            retryTask.setRetryNum(retryTaskDO.getRetryNum());
+            retryTask.setOriginRetryNum(retryTaskDO.getOriginRetryNum());
+            retryTask.setNextPlanTime(retryTaskDO.getNextPlanTime());
+            retryTask.setShardingKey(retryTaskDO.getShardingKey());
+        }
+        return taskId;
     }
 
     @Override
@@ -114,12 +147,24 @@ public class MybatisAccess implements RetryTaskAccess {
 
     @Override
     public int claimRetryTask(Long id, String executor, Date nextPlanTime, Long shardingKey) {
+        RetryTaskDO currentTask = retryTaskRepo.getRetryTask(id);
+        if (currentTask == null || currentTask.getRetryNum() < 1) {
+            return 0;
+        }
+        return claimRetryTask(id, executor, nextPlanTime, shardingKey, currentTask.getRetryNum());
+    }
+
+    @Override
+    public int claimRetryTask(Long id, String executor, Date nextPlanTime, Long shardingKey,
+                              Integer expectedRetryNum) {
         // 仅设置认领所需字段，委托 Repo 执行单条原子 UPDATE（乐观锁 CAS）
         RetryTaskDO retryTaskDO = new RetryTaskDO();
         retryTaskDO.setId(id);
         retryTaskDO.setExecutor(executor);
         retryTaskDO.setNextPlanTime(nextPlanTime);
         retryTaskDO.setShardingKey(shardingKey);
+        retryTaskDO.setExpectedRetryNum(expectedRetryNum);
+        retryTaskDO.setOwnerInstanceId(ownerInstanceId);
         return retryTaskRepo.claimRetryTask(retryTaskDO);
     }
 
@@ -145,6 +190,15 @@ public class MybatisAccess implements RetryTaskAccess {
         retryTaskDO.setRetryNum(retryNum);
         retryTaskDO.setAttribute(attribute);
         return retryTaskRepo.markNullTaskObjectFail(retryTaskDO);
+    }
+
+    @Override
+    public int disableInvalidRetryTask(Long id, int retryNum, String attribute) {
+        RetryTaskDO retryTaskDO = new RetryTaskDO();
+        retryTaskDO.setId(id);
+        retryTaskDO.setRetryNum(retryNum);
+        retryTaskDO.setAttribute(attribute);
+        return retryTaskRepo.disableInvalidRetryTask(retryTaskDO);
     }
 
     @Override

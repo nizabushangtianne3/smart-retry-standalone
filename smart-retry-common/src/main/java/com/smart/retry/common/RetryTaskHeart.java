@@ -28,4 +28,11 @@ public interface RetryTaskHeart {
     default void scrambleDeadSharding() {
 
     }
+
+    /**
+     * 停止心跳和分片扫描线程。
+     */
+    default void destroy() {
+        // do nothing
+    }
 }

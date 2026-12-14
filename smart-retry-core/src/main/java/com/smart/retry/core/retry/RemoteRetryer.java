@@ -3,12 +3,14 @@ package com.smart.retry.core.retry;
 import com.smart.retry.common.RetryConfiguration;
 import com.smart.retry.common.annotation.RetryOnMethod;
 import com.smart.retry.common.constant.RetryTaskStatus;
+import com.smart.retry.common.exception.RetryException;
 import com.smart.retry.common.identifier.Identifier;
 import com.smart.retry.common.model.RetryAttemptContext;
 import com.smart.retry.common.model.RetryTask;
 import com.smart.retry.common.retry.IRetryer;
 import com.smart.retry.common.serializer.SmartSerializer;
 import com.smart.retry.common.utils.IpUtils;
+import com.smart.retry.core.RetryMethodResolver;
 import com.smart.retry.core.ShardingContextHolder;
 import com.smart.retry.core.SimpleContainer;
 import org.aopalliance.intercept.MethodInvocation;
@@ -35,6 +37,8 @@ public class RemoteRetryer implements IRetryer {
 
     private RetryConfiguration retryConfiguration;
 
+    private final Method method;
+
     public RemoteRetryer(RetryConfiguration retryConfiguration,MethodInvocation methodInvocation,
                          RetryOnMethod retryable,
                          RetryAttemptContext retryAttemptContext) {
@@ -42,6 +46,7 @@ public class RemoteRetryer implements IRetryer {
         this.methodInvocation = methodInvocation;
         this.retryable = retryable;
         this.retryAttemptContext = retryAttemptContext;
+        this.method = RetryMethodResolver.mostSpecificMethod(methodInvocation);
     }
 
     //借助guava的开源组件进行重试
@@ -61,17 +66,14 @@ public class RemoteRetryer implements IRetryer {
      * @return
      */
     private void registerRemoteRetyTask() {
-
-
-
+        validateRetryAnnotation();
         RetryTask retryTask = new RetryTask();
         retryTask.setRetryNum(retryable.maxAttempt());
         retryTask.setDelaySecond(retryable.firstDelaySecond());
         retryTask.setOriginRetryNum(retryable.maxAttempt());
         retryTask.setCreator(IpUtils.getIp());
         retryTask.setStatus(RetryTaskStatus.WAITING.getCode());
-        Method method = methodInvocation.getMethod();
-        String taskCode = method.getDeclaringClass().getName() + "#" + method.getName();
+        String taskCode = RetryMethodResolver.taskCode(method);
         retryTask.setTaskCode(taskCode);
         retryTask.setParameters(getArgs());
         retryTask.setUniqueKey(getUniqueKey(taskCode, getArgs()));
@@ -79,15 +81,35 @@ public class RemoteRetryer implements IRetryer {
         retryTask.setNextPlanTimeStrategy(retryable.nextPlanTimeStragy().getCode());
         retryTask.setIntervalSecond(retryable.intervalSecond());
 
-        long firstNextExecuteTime = System.currentTimeMillis()+retryable.firstDelaySecond()*1000;
-        retryTask.setNextPlanTime(new Date(firstNextExecuteTime));
+        try {
+            long delayMillis = Math.multiplyExact(retryable.firstDelaySecond(), 1000L);
+            retryTask.setNextPlanTime(new Date(System.currentTimeMillis() + delayMillis));
+        } catch (ArithmeticException exception) {
+            throw new RetryException("retry first delay exceeds supported time range", exception);
+        }
 
        long taskId = retryConfiguration.getRetryTaskAcess().saveRetryTask(retryTask);
+       if (taskId <= 0) {
+           throw new RetryException("retry task was not persisted, invalid taskId: " + taskId);
+       }
        retryTask.setId(taskId);
 
-        // 将任务加入 DelayQueue 精准调度（窗口内才入队）
-        SimpleContainer.enqueueIfInWindow(retryTask);
+       if (SimpleContainer.canSchedulePersistedTask(retryTask)) {
+           SimpleContainer.enqueueAfterCommit(retryTask);
+       }
 
+    }
+
+    private void validateRetryAnnotation() {
+        if (retryable.maxAttempt() <= 0) {
+            throw new RetryException("retry maxAttempt must be greater than 0");
+        }
+        if (retryable.firstDelaySecond() <= 0) {
+            throw new RetryException("retry firstDelaySecond must be greater than 0");
+        }
+        if (retryable.intervalSecond() <= 0) {
+            throw new RetryException("retry intervalSecond must be greater than 0");
+        }
     }
 
     /**
@@ -96,7 +118,6 @@ public class RemoteRetryer implements IRetryer {
      * @return
      */
     private String getArgs() {
-        Method method = methodInvocation.getMethod();
         Object []args = methodInvocation.getArguments();
         SmartSerializer serializer = retryConfiguration.getSmartSerializer();
 

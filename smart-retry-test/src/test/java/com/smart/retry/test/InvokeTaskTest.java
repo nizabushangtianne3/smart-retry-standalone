@@ -354,6 +354,7 @@ public class InvokeTaskTest extends AbstractTest {
         fakeTask.setNextPlanTime(new java.util.Date(System.currentTimeMillis() + 1000));
 
         long taskId = retryConfiguration.getRetryTaskAcess().saveRetryTask(fakeTask);
+        long originalNextPlanTime = fakeTask.getNextPlanTime().getTime();
 
         // invokeTaskOnceSync：不应崩溃，返回 FAIL 结果
         TaskExecutionResult result = retryTaskOperator.invokeTaskOnceSync(taskId);
@@ -366,6 +367,9 @@ public class InvokeTaskTest extends AbstractTest {
         Assert.assertNotNull("任务应存在", task);
         Assert.assertEquals("未注册 taskCode 的任务应标记为 FAIL",
                 RetryTaskStatus.FAIL.getCode(), task.getStatus());
+        Assert.assertEquals("未注册任务应扣减一次重试次数", Integer.valueOf(0), task.getRetryNum());
+        Assert.assertTrue("未注册任务应持久化退避后的下次执行时间",
+                task.getNextPlanTime().getTime() >= originalNextPlanTime + 5000L);
     }
 
     // ===================================================================
@@ -375,9 +379,8 @@ public class InvokeTaskTest extends AbstractTest {
     private RetryTaskBuilder<TestParam> createTaskBuilder(int retryNum, int delaySecond, int intervalSecond) {
         TestParam param = new TestParam();
         // 每次调用生成唯一参数，确保 uniqueKey 唯一。
-        // 若多个任务共享同一 uniqueKey，saveRetryTask 的去重逻辑
-        // （同 uniqueKey + taskCode 且状态为 WAITING/RUNNING 时返回 -1）会拦截插入，
-        // 导致 createTask 返回 -1、getRetryTask(-1) 查不到任务。
+        // 若多个任务共享同一 uniqueKey，saveRetryTask 会复用已有任务，
+        // 这里生成唯一参数避免不同测试场景互相影响。
         param.setValue("test-value-" + System.nanoTime());
         param.setIndex(1);
 

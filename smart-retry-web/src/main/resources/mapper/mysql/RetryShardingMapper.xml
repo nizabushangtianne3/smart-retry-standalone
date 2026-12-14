@@ -56,6 +56,12 @@
 		UPDATE retry_sharding
 		SET instance_id = #{instanceId}
 		WHERE id = #{id}
+		  AND status = 0
+		  AND NOT EXISTS (
+			SELECT 1 FROM retry_sharding duplicate_sharding
+			WHERE duplicate_sharding.instance_id = #{instanceId}
+			  AND duplicate_sharding.id != #{id}
+		  )
 	</update>
 
 	<!-- 根据ID查询分片 -->
@@ -63,6 +69,23 @@
 		SELECT <include refid="all_column"/>
 		FROM retry_sharding
 		WHERE id = #{id}
+	</select>
+
+	<select id="selectByIds" resultMap="RetryShardingMap">
+		SELECT <include refid="all_column"/>
+		FROM retry_sharding
+		WHERE id IN
+		<foreach collection="ids" item="id" open="(" separator="," close=")">
+			#{id}
+		</foreach>
+	</select>
+
+	<select id="selectShardingOptions" resultMap="RetryShardingMap">
+		SELECT MIN(id) AS id, instance_id
+		FROM retry_sharding
+		WHERE instance_id IS NOT NULL AND instance_id != ''
+		GROUP BY instance_id
+		ORDER BY MIN(id)
 	</select>
 
 	<!-- 统计活跃实例数量 -->
@@ -92,9 +115,24 @@
 		ORDER BY last_heartbeat DESC
 	</select>
 
-	<!-- 删除实例 -->
+	<!--
+		删除实例。
+		NOT EXISTS 与删除在同一条 SQL 中完成，避免“预检后新增活动任务”的 TOCTOU 竞态。
+		终态任务不参与条件判断，删除实例后仍保留任务历史。
+	-->
 	<delete id="deleteById" parameterType="java.lang.Long">
-		DELETE FROM retry_sharding WHERE id = #{id}
+		DELETE FROM retry_sharding
+		WHERE id = #{id}
+		  AND NOT EXISTS (
+			SELECT 1
+			FROM retry_task
+			WHERE sharding_key = #{id}
+			  AND (
+				status = 0
+				OR status = 1
+				OR (status = 3 AND retry_num > 0)
+			  )
+		  )
 	</delete>
 
 </mapper>

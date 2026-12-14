@@ -1,6 +1,5 @@
 package com.smart.retry.core.innovation;
 
-import com.google.gson.reflect.TypeToken;
 import com.smart.retry.common.RetryConfiguration;
 import com.smart.retry.common.RetryLinstener;
 import com.smart.retry.common.constant.ExecuteResultStatus;
@@ -8,6 +7,9 @@ import com.smart.retry.common.constant.RetryTaskStatus;
 import com.smart.retry.common.constant.RetryTaskTypeEnum;
 import com.smart.retry.common.exception.RetryException;
 import com.smart.retry.common.exception.RetryTaskClaimedException;
+import com.smart.retry.common.exception.RetryTaskOwnershipLostException;
+import com.smart.retry.common.exception.RetryScheduleException;
+import com.smart.retry.common.exception.RetryTaskPersistenceException;
 import com.smart.retry.common.innovation.SmartInnovation;
 import com.smart.retry.common.model.RetryTask;
 import com.smart.retry.common.model.RetryTaskObject;
@@ -18,17 +20,18 @@ import com.smart.retry.common.utils.GsonTool;
 import com.smart.retry.common.utils.IpUtils;
 import com.smart.retry.core.cache.RetryCache;
 import com.smart.retry.core.nextPlanTimeStrategy.*;
+import com.smart.retry.core.RetryMethodResolver;
 import org.apache.commons.lang3.ArrayUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.aop.support.AopUtils;
 
 import java.lang.reflect.Method;
-import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -39,6 +42,10 @@ import java.util.concurrent.ConcurrentHashMap;
 public class DefaultInnovation implements SmartInnovation {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(DefaultInnovation.class);
+
+    private static final int EXECUTOR_MAX_LENGTH = 64;
+
+    private final String leaseExecutor = createLeaseExecutor();
 
     private RetryTask retryTask;
 
@@ -56,11 +63,15 @@ public class DefaultInnovation implements SmartInnovation {
     /**
      * 原子认领任务（乐观锁 CAS）。
      *
-     * <p>仅当任务在 DB 中仍为 WAITING(0)/FAIL(3) 且 {@code retry_num >= 1}
+     * <p>仅当任务在 DB 中仍为 WAITING(0)/FAIL(3)、{@code retry_num >= 1}
+     * 且剩余次数与内存副本一致
      * （且调用方传入的 sharding_key 与任务本身一致）时，
      * 原子地置为 RUNNING(1)、{@code retry_num - 1}，并写入 executor 与 next_plan_time。
+     * executor 是每次认领生成的唯一租约令牌，避免同 IP 实例在接管后通过旧租约的 CAS 守卫。
      * 并发（同 JVM delayQueue 残留 + 手动触发，或多实例 Producer）下只有一个调用方受影响行数为 1，
-     * 其余认领失败并抛出 {@link RetryTaskClaimedException}，从而保证业务方法至多被执行一次。
+     * 其余认领失败并抛出 {@link RetryTaskClaimedException}，从而保证同一时刻只有一个有效认领。
+     * 但超时复活或故障接管无法取消已进入业务代码的旧调用，因此整体仍是至少一次执行语义，
+     * 业务副作用必须自行保证幂等。
      *
      * <p>认领成功后同步内存状态，保证内存对象与 DB 一致（finally 写入的也是扣减后的值，幂等）。
      * 认领失败抛出异常且在任何内存变更之前，无副作用。
@@ -68,9 +79,10 @@ public class DefaultInnovation implements SmartInnovation {
     private void beforeProcessTask(RetryTask retryTask) {
         int claimed = retryConfiguration.getRetryTaskAcess().claimRetryTask(
                 retryTask.getId(),
-                IpUtils.getIp(),
+                leaseExecutor,
                 retryTask.getNextPlanTime(),
-                retryTask.getShardingKey());
+                retryTask.getShardingKey(),
+                retryTask.getRetryNum());
         if (claimed != 1) {
             throw new RetryTaskClaimedException(retryTask.getId());
         }
@@ -80,7 +92,7 @@ public class DefaultInnovation implements SmartInnovation {
         if (retryNum >= 1) {
             retryTask.setRetryNum(retryNum - 1);
         }
-        retryTask.setExecutor(IpUtils.getIp());
+        retryTask.setExecutor(leaseExecutor);
     }
 
     @Override
@@ -91,17 +103,16 @@ public class DefaultInnovation implements SmartInnovation {
         String taskCode = retryTask.getTaskCode();
         RetryTaskObject taskObject = RetryCache.get(taskCode);
         if (taskObject == null) {
+            taskObject = RetryMethodResolver.findLegacyTaskObject(taskCode, retryTask.getParameters());
+        }
+        if (taskObject == null) {
             LOGGER.error("[DefaultInnovation#invoke]taskObject is null, taskCode:{}", taskCode);
-
-            // 手动更新任务状态：减少重试次数、标记失败
-            // 不调用beforeProcessTask，保留原有nextPlanTime不变
             processNullTaskObject();
-            // 直接更新DB状态，不走finally块（避免notify NPE）
             return null;
         }
         // 原子认领任务（CAS）：认领移出 try/finally。
         // 认领失败抛 RetryTaskClaimedException 直接向外传播，绝不进入 finally，
-        // 避免败者把胜者的 RUNNING 覆盖成 FAIL，导致业务被重复执行。
+        // 避免败者把胜者的 RUNNING 覆盖成 FAIL，避免旧执行方干扰当前租约状态。
         beforeProcessTask(retryTask);
 
         Method method = taskObject.getMethod();
@@ -149,13 +160,23 @@ public class DefaultInnovation implements SmartInnovation {
             // 且 retry_num 无漂移（== 认领后扣减值）时生效，防止 stale 副本覆盖
             // DeadLetterTask 复活后的状态（retry_num 已 +1）或新租约持有者写入的 RUNNING。
             // 写入失败说明任务已被复活/转交他人，不触发通知，避免重复或错误通知。
-            int terminal = retryConfiguration.getRetryTaskAcess().markRetryTaskTerminal(
-                    retryTask.getId(),
-                    retryTask.getStatus(),
-                    retryTask.getExecutor(),
-                    retryTask.getRetryNum(),
-                    retryTask.getNextPlanTime(),
-                    retryTask.getAttribute());
+            int terminal;
+            try {
+                terminal = retryConfiguration.getRetryTaskAcess().markRetryTaskTerminal(
+                        retryTask.getId(),
+                        retryTask.getStatus(),
+                        leaseExecutor,
+                        retryTask.getRetryNum(),
+                        retryTask.getNextPlanTime(),
+                        retryTask.getAttribute());
+            } catch (RuntimeException persistenceFailure) {
+                RetryTaskPersistenceException failure = new RetryTaskPersistenceException(
+                        retryTask.getId(), "markRetryTaskTerminal", persistenceFailure);
+                if (throwable != null) {
+                    failure.addSuppressed(throwable);
+                }
+                throw failure;
+            }
             if (terminal == 1) {
                 // 仅当终态写入成功（仍持有租约）时触发通知，避免重复或错误通知。
                 // 注意：不得在 finally 中 return（invoke 返回 Object，finally 的 return 会覆盖 try 返回值）。
@@ -164,35 +185,77 @@ public class DefaultInnovation implements SmartInnovation {
                 LOGGER.warn("[DefaultInnovation#invoke] markTerminal skipped, task may be "
                         + "revived or claimed by another executor, taskId:{}, status:{}",
                         retryTask.getId(), retryTask.getStatus());
+                RetryTaskOwnershipLostException ownershipLost = new RetryTaskOwnershipLostException(retryTask.getId());
+                if (throwable != null) {
+                    throwable.addSuppressed(ownershipLost);
+                } else {
+                    throw ownershipLost;
+                }
             }
         }
     }
 
     private void processNullTaskObject() {
-        Integer retryNum = retryTask.getRetryNum();
-        int before = retryNum == null ? 0 : retryNum;
-        if (before >= 1) {
-            retryTask.setRetryNum(before - 1);
-        }
+        beforeProcessTask(retryTask);
+        String attribute = "taskObject is null";
+        retryTask.setAttribute(attribute);
         retryTask.setStatus(RetryTaskStatus.FAIL.getCode());
-        retryTask.setExecutor(IpUtils.getIp());
-        retryTask.setAttribute("taskObject is null");
-        // 条件化更新（乐观锁 CAS 守卫）：仅当任务仍为 WAITING/FAIL 且 retry_num 与内存一致
-        // （扣减前值）时写 FAIL 并扣减一次，防止分片重叠窗口下覆盖他方已认领的 RUNNING 或已终态。
-        int updated = retryConfiguration.getRetryTaskAcess()
-                .markNullTaskObjectFail(retryTask.getId(), IpUtils.getIp(), before, "taskObject is null");
+        int updated;
+        try {
+            updated = retryConfiguration.getRetryTaskAcess().markRetryTaskTerminal(
+                    retryTask.getId(),
+                    retryTask.getStatus(),
+                    leaseExecutor,
+                    retryTask.getRetryNum(),
+                    retryTask.getNextPlanTime(),
+                    attribute);
+        } catch (RuntimeException persistenceFailure) {
+            throw new RetryTaskPersistenceException(retryTask.getId(), "markRetryTaskTerminal", persistenceFailure);
+        }
         if (updated != 1) {
             LOGGER.warn("[DefaultInnovation#processNullTaskObject] mark fail skipped, "
                     + "task may be claimed/revived, taskId:{}", retryTask.getId());
+            throw new RetryTaskOwnershipLostException(retryTask.getId());
         }
     }
 
 
+    static String createLeaseExecutor() {
+        String leaseId = UUID.randomUUID().toString();
+        String ip = IpUtils.getIp();
+        int ipMaxLength = EXECUTOR_MAX_LENGTH - leaseId.length() - 1;
+        return ip.substring(0, Math.min(ip.length(), ipMaxLength)) + "@" + leaseId;
+    }
+
+
     private void processNextExecuteTime(RetryTask retryTask) {
+        try {
+            Date nextPlanTime = NextPlanTimeStrategyManager.nextTime(retryTask);
+            retryTask.setNextPlanTime(nextPlanTime);
+        } catch (RetryException exception) {
+            disableInvalidSchedule(retryTask, exception);
+        }
+    }
 
-        Date nextPlanTime = NextPlanTimeStrategyManager.nextTime(retryTask);
-        retryTask.setNextPlanTime(nextPlanTime);
-
+    private void disableInvalidSchedule(RetryTask retryTask, RetryException exception) {
+        Integer retryNum = retryTask.getRetryNum();
+        int currentRetryNum = retryNum == null ? 0 : retryNum;
+        String attribute = "invalid retry schedule: " + exception.getMessage();
+        int disabled;
+        try {
+            disabled = retryConfiguration.getRetryTaskAcess()
+                    .disableInvalidRetryTask(retryTask.getId(), currentRetryNum, attribute);
+        } catch (RuntimeException disableException) {
+            exception.addSuppressed(disableException);
+            throw exception;
+        }
+        if (disabled != 1) {
+            throw new RetryTaskOwnershipLostException(retryTask.getId());
+        }
+        retryTask.setStatus(RetryTaskStatus.FAIL.getCode());
+        retryTask.setRetryNum(0);
+        retryTask.setAttribute(attribute);
+        throw new RetryScheduleException(attribute, exception);
     }
 
     private Object doInvoke(RetryTaskObject taskObject, RetryTask retryTask, Method method) throws Throwable {
@@ -212,8 +275,11 @@ public class DefaultInnovation implements SmartInnovation {
             return invokeRetryLinstener(taskObject, args[0]);
         }
         if (retryTaskTypeEnum == RetryTaskTypeEnum.METHOD) {
-            Object[] args = retryConfiguration.getSmartSerializer().deSerializer(method, retryTask.getParameters());
-            return method.invoke(taskObject.getTargetObj(), args);
+            Method sourceMethod = RetryMethodResolver.serializingMethod(taskObject);
+            Object[] args = retryConfiguration.getSmartSerializer().deSerializer(sourceMethod,
+                    retryTask.getParameters());
+            Method invocableMethod = RetryMethodResolver.invocableMethod(method, taskObject.getTargetObj());
+            return AopUtils.invokeJoinpointUsingReflection(taskObject.getTargetObj(), invocableMethod, args);
         }
         throw new RetryException("retryTaskTypeEnum is not support");
     }
@@ -249,34 +315,19 @@ public class DefaultInnovation implements SmartInnovation {
      */
 
     private Type getRealType(RetryTaskObject taskObject) {
-
-
         Object targetObj = taskObject.getTargetObj();
         Class<?> clazz = targetObj.getClass();
         //判断对象是否是代理对象
         if (AopUtils.isAopProxy(targetObj)) {
             clazz = AopUtils.getTargetClass(targetObj);
         }
-        for (Type genericInterface : clazz.getGenericInterfaces()) {
-            if (genericInterface instanceof ParameterizedType) {
-                ParameterizedType pt = (ParameterizedType) genericInterface;
-                if (pt.getRawType() == RetryLinstener.class) {
-                    Type[] args = pt.getActualTypeArguments();
-                    if (args.length > 0) {
-                        Type targetType = args[0];
-
-                        // 不要试图转成 Class！保留完整的 Type（可能是 ParameterizedType）
-                        // 例如：TestModel<String>、List<Map<String, Object>> 等都能正确表示
-
-                        LOGGER.debug("[getRealType] Resolved generic type: {}", targetType.getTypeName());
-                        return targetType;
-                    }
-                }
-            }
+        Type targetType = RetryListenerTypeResolver.resolve(clazz);
+        if (targetType == Object.class) {
+            LOGGER.warn("[getRealType] Failed to resolve generic type for: {}", clazz.getName());
+        } else {
+            LOGGER.debug("[getRealType] Resolved generic type: {}", targetType.getTypeName());
         }
-
-        LOGGER.warn("[getRealType] Failed to resolve generic type for: {}", clazz.getName());
-        return Object.class; // fallback
+        return targetType;
     }
     /*private  Type getRealType(RetryTaskObject taskObject) {
         Type superClass = taskObject.getTargetObj().getClass().getGenericSuperclass();

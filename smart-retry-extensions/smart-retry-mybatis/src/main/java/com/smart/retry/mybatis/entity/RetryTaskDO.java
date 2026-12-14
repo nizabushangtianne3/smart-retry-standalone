@@ -42,9 +42,15 @@ public class RetryTaskDO extends BaseEntity {
 
     private int delaySecond;
 
+    private Integer maxExecuteTime;
+
     private Date nextPlanTime;
 
     private int retryNum;
+
+    private Integer expectedRetryNum;
+
+    private String ownerInstanceId;
 
 
 
@@ -57,6 +63,8 @@ public class RetryTaskDO extends BaseEntity {
     private Long currentLogId;
 
     private String uniqueKey;
+
+    private String activeDedupKey;
 
     private int nextPlanTimeStrategy;
 
@@ -82,6 +90,14 @@ public class RetryTaskDO extends BaseEntity {
 
     public void setUniqueKey(String uniqueKey) {
         this.uniqueKey = uniqueKey;
+    }
+
+    public String getActiveDedupKey() {
+        return activeDedupKey;
+    }
+
+    public void setActiveDedupKey(String activeDedupKey) {
+        this.activeDedupKey = activeDedupKey;
     }
 
     public String getTaskDesc() {
@@ -149,6 +165,14 @@ public class RetryTaskDO extends BaseEntity {
         this.delaySecond = delaySecond;
     }
 
+    public Integer getMaxExecuteTime() {
+        return maxExecuteTime;
+    }
+
+    public void setMaxExecuteTime(Integer maxExecuteTime) {
+        this.maxExecuteTime = maxExecuteTime;
+    }
+
     public Date getNextPlanTime() {
         return nextPlanTime;
     }
@@ -163,6 +187,22 @@ public class RetryTaskDO extends BaseEntity {
 
     public void setRetryNum(int retryNum) {
         this.retryNum = retryNum;
+    }
+
+    public Integer getExpectedRetryNum() {
+        return expectedRetryNum;
+    }
+
+    public void setExpectedRetryNum(Integer expectedRetryNum) {
+        this.expectedRetryNum = expectedRetryNum;
+    }
+
+    public String getOwnerInstanceId() {
+        return ownerInstanceId;
+    }
+
+    public void setOwnerInstanceId(String ownerInstanceId) {
+        this.ownerInstanceId = ownerInstanceId;
     }
 
 

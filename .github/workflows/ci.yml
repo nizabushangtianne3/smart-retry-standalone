@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: smart-retry-web/src/main/resources/smart-retry-ui/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        working-directory: smart-retry-web/src/main/resources/smart-retry-ui
+        run: pnpm install --frozen-lockfile
+
+      - name: Build frontend
+        working-directory: smart-retry-web/src/main/resources/smart-retry-ui
+        run: pnpm build
+
+      - name: Verify committed frontend assets
+        working-directory: smart-retry-web/src/main/resources
+        run: |
+          git diff --exit-code -- static
+          test -z "$(git status --porcelain --untracked-files=all -- static)"
+
+      - name: Run Maven tests
+        run: mvn -ntp clean test -DskipITs
+
+      - name: Package application
+        run: mvn -ntp package -DskipTests -DskipITs

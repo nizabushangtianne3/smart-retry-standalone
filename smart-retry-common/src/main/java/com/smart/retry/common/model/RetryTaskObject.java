@@ -23,6 +23,11 @@ public class RetryTaskObject implements Serializable {
     private String taskCode;
 
     /**
+     * 升级前的任务编码；重载方法使用短签名后仍用于恢复历史任务。
+     */
+    private String legacyTaskCode;
+
+    /**
      * 对象
      */
     private Object targetObj;
@@ -65,6 +70,10 @@ public class RetryTaskObject implements Serializable {
     }
     public RetryTaskObject withTaskCode(String taskCode) {
         this.taskCode = taskCode;
+        return this;
+    }
+    public RetryTaskObject withLegacyTaskCode(String legacyTaskCode) {
+        this.legacyTaskCode = legacyTaskCode;
         return this;
     }
     public RetryTaskObject withBeanObj(Object beanObj) {
@@ -152,6 +161,10 @@ public RetryTaskObject withRetryTaskNotify(Class<? extends RetryTaskNotify>[] re
 
     public String getTaskCode() {
         return taskCode;
+    }
+
+    public String getLegacyTaskCode() {
+        return legacyTaskCode;
     }
 
     public RetryTaskTypeEnum getRetryType() {

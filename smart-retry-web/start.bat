@@ -1,4 +1,5 @@
 @echo off
+setlocal EnableDelayedExpansion
 echo =========================================
 echo   Smart Retry Web - 快速启动脚本
 echo =========================================
@@ -25,8 +26,11 @@ if errorlevel 1 (
 
 REM 查找jar文件
 for /f "delims=" %%i in ('dir /b target\smart-retry-web-*.jar 2^>nul') do (
-    set JAR_FILE=target\%%i
-    goto :found
+    set "JAR_CANDIDATE=%%i"
+    if "!JAR_CANDIDATE:.original=!"=="!JAR_CANDIDATE!" (
+        set "JAR_FILE=target\!JAR_CANDIDATE!"
+        goto :found
+    )
 )
 
 :found
@@ -41,7 +45,7 @@ echo =========================================
 echo   启动应用...
 echo =========================================
 echo JAR文件: %JAR_FILE%
-echo 访问地址: http://localhost:8080
+echo 访问地址: http://localhost:8076
 echo 按 Ctrl+C 停止应用
 echo =========================================
 echo.

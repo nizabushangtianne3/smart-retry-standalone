@@ -52,7 +52,7 @@ public class MarkTerminalGuardIT extends AbstractTest {
 
         // 先认领：retry_num 3 → 2，executor=ip-a
         assertEquals("认领应成功", 1,
-                retryTaskAccess.claimRetryTask(id, "ip-a", new Date(), TEST_SHARDING));
+                retryTaskAccess.claimRetryTask(id, "ip-a", new Date(), TEST_SHARDING, 3));
 
         int marked = retryTaskAccess.markRetryTaskTerminal(
                 id, RetryTaskStatus.SUCCESS.getCode(), "ip-a", 2, new Date(), null);
@@ -66,7 +66,7 @@ public class MarkTerminalGuardIT extends AbstractTest {
     public void markTerminal_whenExecutorMismatch_shouldReturnZeroAndKeepRunning() {
         long id = insertTask(RetryTaskStatus.WAITING.getCode(), 3, TEST_SHARDING);
         assertEquals("认领应成功", 1,
-                retryTaskAccess.claimRetryTask(id, "ip-a", new Date(), TEST_SHARDING));
+                retryTaskAccess.claimRetryTask(id, "ip-a", new Date(), TEST_SHARDING, 3));
 
         int marked = retryTaskAccess.markRetryTaskTerminal(
                 id, RetryTaskStatus.SUCCESS.getCode(), "ip-other", 2, new Date(), null);
@@ -81,7 +81,7 @@ public class MarkTerminalGuardIT extends AbstractTest {
     public void markTerminal_whenRetryNumMismatch_shouldReturnZeroAndKeepRunning() {
         long id = insertTask(RetryTaskStatus.WAITING.getCode(), 3, TEST_SHARDING);
         assertEquals("认领应成功", 1,
-                retryTaskAccess.claimRetryTask(id, "ip-a", new Date(), TEST_SHARDING));
+                retryTaskAccess.claimRetryTask(id, "ip-a", new Date(), TEST_SHARDING, 3));
 
         int marked = retryTaskAccess.markRetryTaskTerminal(
                 id, RetryTaskStatus.SUCCESS.getCode(), "ip-a", 5, new Date(), null);
@@ -104,6 +104,9 @@ public class MarkTerminalGuardIT extends AbstractTest {
 
         assertEquals("复活后状态应为 WAITING", 0, queryInt("SELECT status FROM retry_task WHERE id = ?", id));
         assertEquals("复活后 retry_num 应 +1 为 4", 4, queryInt("SELECT retry_num FROM retry_task WHERE id = ?", id));
+        assertEquals("origin_retry_num 应同步平移，保持已消耗次数",
+                0,
+                queryInt("SELECT origin_retry_num - retry_num FROM retry_task WHERE id = ?", id));
         assertNull("复活后 executor 应清空", queryStringOrNull("SELECT executor FROM retry_task WHERE id = ?", id));
     }
 

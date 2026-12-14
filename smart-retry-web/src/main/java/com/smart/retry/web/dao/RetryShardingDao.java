@@ -36,6 +36,16 @@ public interface RetryShardingDao {
     RetryShardingDO selectById(Long id);
 
     /**
+     * 根据ID集合批量查询分片
+     */
+    List<RetryShardingDO> selectByIds(@Param("ids") List<Long> ids);
+
+    /**
+     * 查询分片下拉选项，每个实例仅保留最小分片ID
+     */
+    List<RetryShardingDO> selectShardingOptions();
+
+    /**
      * 统计活跃实例数量
      */
     int countActiveInstances(@Param("timeoutSeconds") int timeoutSeconds);

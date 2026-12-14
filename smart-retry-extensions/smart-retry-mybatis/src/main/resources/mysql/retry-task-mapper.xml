@@ -12,6 +12,7 @@
         <result column="status" jdbcType="TINYINT" property="status"/>
         <result column="interval_second" jdbcType="INTEGER" property="intervalSecond"/>
         <result column="delay_second" jdbcType="INTEGER" property="delaySecond"/>
+        <result column="max_execute_time" jdbcType="INTEGER" property="maxExecuteTime"/>
         <result column="next_plan_time" jdbcType="TIMESTAMP" property="nextPlanTime"/>
         <result column="retry_num" jdbcType="INTEGER" property="retryNum"/>
         <result column="origin_retry_num" jdbcType="INTEGER" property="originRetryNum"/>
@@ -22,6 +23,7 @@
         <result column="parameters" jdbcType="LONGVARCHAR" property="parameters"/>
         <result column="current_log_id" jdbcType="BIGINT" property="currentLogId"/>
         <result column="unique_key" jdbcType="VARCHAR" property="uniqueKey"/>
+        <result column="active_dedup_key" jdbcType="VARCHAR" property="activeDedupKey"/>
     </resultMap>
     <sql id="base_columns">
         id,
@@ -34,7 +36,6 @@
 		status,
         delay_second,
 		interval_second,
-		delay_second,
 		next_plan_time,
         origin_retry_num,
         next_plan_time_strategy,
@@ -44,6 +45,7 @@
         max_execute_time,
         current_log_id,
         unique_key,
+        active_dedup_key,
         sharding_key
     </sql>
     <sql id="baseSelectSql">
@@ -84,15 +86,19 @@
             <if test="maxNextPlanTime!=null">
                 AND next_plan_time &lt;= #{maxNextPlanTime}
             </if>
+            <if test="cursorNextPlanTime != null and cursorId != null">
+                AND (next_plan_time &gt; #{cursorNextPlanTime}
+                    OR (next_plan_time = #{cursorNextPlanTime} AND id &gt; #{cursorId}))
+            </if>
             <if test="minRetryNum!=null">
                 AND retry_num &gt;= #{minRetryNum}
             </if>
             <if test="maxRetryNum!=null">
                 AND retry_num &lt;= #{maxRetryNum}
             </if>
-            <!-- 如果deadTaskTime不为空，则查询dead状态的任务  -->
-            <if test="deadTaskTime!=null">
-                AND gmt_modified &lt; #{deadTaskTime}
+            <!-- 死信列表与复活 CAS 统一使用数据库时钟 -->
+            <if test="timeoutSeconds!=null">
+                AND gmt_modified &lt; DATE_SUB(CURRENT_TIMESTAMP, INTERVAL #{timeoutSeconds} SECOND)
             </if>
             <if test="originRetryNum!=null">
                 AND origin_retry_num = #{originRetryNum}
@@ -108,6 +114,9 @@
             </if>
             <if test="uniqueKey!=null">
                 and unique_key = #{uniqueKey}
+            </if>
+            <if test="activeDedupKey!=null">
+                and active_dedup_key = #{activeDedupKey}
             </if>
             <if test="executor!=null">
                 AND executor = #{executor}
@@ -126,7 +135,7 @@
                                 task_code, status, interval_second,
                                 delay_second, next_plan_time, retry_num,
                                 attribute, parameters, origin_retry_num,
-                                 current_log_id, creator,executor,next_plan_time_strategy ,unique_key)
+                                 current_log_id, creator,executor,next_plan_time_strategy ,unique_key,active_dedup_key,max_execute_time)
         values (CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, #{taskDesc,jdbcType=VARCHAR},
                 #{shardingKey,jdbcType=BIGINT},
                 #{taskCode,jdbcType=VARCHAR}, #{status,jdbcType=TINYINT},
@@ -134,7 +143,12 @@
                 #{delaySecond,jdbcType=INTEGER}, #{nextPlanTime,jdbcType=TIMESTAMP}, #{retryNum,jdbcType=INTEGER},
                 #{attribute,jdbcType=LONGVARCHAR}, #{parameters,jdbcType=LONGVARCHAR},
                 #{originRetryNum},  #{currentLogId}
-                   , #{creator}, #{executor},#{nextPlanTimeStrategy},#{uniqueKey})
+                   , #{creator}, #{executor},#{nextPlanTimeStrategy},#{uniqueKey},
+                CASE WHEN (#{status,jdbcType=TINYINT} = 0 OR #{status,jdbcType=TINYINT} = 1
+                      OR (#{status,jdbcType=TINYINT} = 3 AND #{retryNum,jdbcType=INTEGER} > 0))
+                    AND #{uniqueKey,jdbcType=VARCHAR} IS NOT NULL
+                    THEN CONCAT(LEFT(#{taskCode,jdbcType=VARCHAR}, 128), ':', LEFT(#{uniqueKey,jdbcType=VARCHAR}, 64))
+                    ELSE NULL END, #{maxExecuteTime,jdbcType=INTEGER})
     </insert>
     <select id="selectById" parameterType="java.lang.Long" resultMap="BaseResultMap">
         SELECT
@@ -148,7 +162,10 @@
         from retry_task
         WHERE
         <include refid="baseSelectSql"/>
-        order by id
+        <choose>
+            <when test="scheduleOrder">order by next_plan_time, id</when>
+            <otherwise>order by id</otherwise>
+        </choose>
         LIMIT #{limit} offset #{offset}
     </select>
     <select id="countByQuery" parameterType="com.smart.retry.mybatis.entity.query.RetryTaskQuery"
@@ -209,6 +226,17 @@
                 <if test="currentLogId != null">
                     current_log_id = #{currentLogId},
                 </if>
+                <if test="maxExecuteTime != null">
+                    max_execute_time = #{maxExecuteTime},
+                </if>
+                unique_key = #{uniqueKey,jdbcType=VARCHAR},
+                active_dedup_key = CASE WHEN (#{status,jdbcType=TINYINT} = 0
+                    OR #{status,jdbcType=TINYINT} = 1
+                    OR (#{status,jdbcType=TINYINT} = 3 AND #{retryNum,jdbcType=INTEGER} > 0))
+                    AND #{uniqueKey,jdbcType=VARCHAR} IS NOT NULL
+                    AND #{taskCode,jdbcType=VARCHAR} IS NOT NULL
+                    THEN CONCAT(LEFT(#{taskCode,jdbcType=VARCHAR}, 128), ':',
+                        LEFT(#{uniqueKey,jdbcType=VARCHAR}, 64)) ELSE NULL END,
             </trim>
         </set>
         where id = #{id,jdbcType=BIGINT}
@@ -222,13 +250,23 @@
         update retry_task
         set status = 1,
             retry_num = retry_num - 1,
+            active_dedup_key = CONCAT(LEFT(task_code, 128), ':', LEFT(unique_key, 64)),
             executor = #{executor,jdbcType=VARCHAR},
             next_plan_time = #{nextPlanTime,jdbcType=TIMESTAMP},
             gmt_modified = CURRENT_TIMESTAMP
         where id = #{id,jdbcType=BIGINT}
           and status in (0, 3)
           and retry_num &gt;= 1
-    <!-- and sharding_key = #{shardingKey,jdbcType=BIGINT} -->
+          and retry_num = #{expectedRetryNum,jdbcType=INTEGER}
+          and sharding_key = #{shardingKey,jdbcType=BIGINT}
+        <if test="ownerInstanceId != null and ownerInstanceId != ''">
+          and exists (
+            select 1
+            from retry_sharding rs
+            where rs.id = retry_task.sharding_key
+              and rs.instance_id = #{ownerInstanceId,jdbcType=VARCHAR}
+          )
+        </if>
 </update>
 
 <!-- 条件化写入终态（乐观锁 CAS 守卫）。
@@ -238,6 +276,8 @@
     <update id="markTerminal" parameterType="com.smart.retry.mybatis.entity.RetryTaskDO">
         update retry_task
         set status = #{status,jdbcType=TINYINT},
+            active_dedup_key = CASE WHEN #{status,jdbcType=TINYINT} = 3 AND #{retryNum} > 0
+                THEN CONCAT(LEFT(task_code, 128), ':', LEFT(unique_key, 64)) ELSE NULL END,
             next_plan_time = #{nextPlanTime,jdbcType=TIMESTAMP},
             gmt_modified = CURRENT_TIMESTAMP
             <if test="attribute != null">
@@ -255,6 +295,8 @@
         update retry_task
         set status = 3,
             retry_num = retry_num - 1,
+            active_dedup_key = CASE WHEN retry_num - 1 > 0
+                THEN CONCAT(LEFT(task_code, 128), ':', LEFT(unique_key, 64)) ELSE NULL END,
             executor = #{executor,jdbcType=VARCHAR},
             <if test="attribute != null">
                 attribute = #{attribute,jdbcType=LONGVARCHAR},
@@ -266,19 +308,37 @@
           and retry_num = #{retryNum}
     </update>
 
+    <!-- 原子停用计划时间配置无效的任务。守卫 WAITING/FAIL 与原 retry_num。 -->
+    <update id="disableInvalidTask" parameterType="com.smart.retry.mybatis.entity.RetryTaskDO">
+        update retry_task
+        set status = 3,
+            retry_num = 0,
+            active_dedup_key = NULL,
+            executor = NULL,
+            attribute = #{attribute,jdbcType=LONGVARCHAR},
+            gmt_modified = CURRENT_TIMESTAMP
+        where id = #{id,jdbcType=BIGINT}
+          and status in (0, 3)
+          and retry_num = #{retryNum,jdbcType=INTEGER}
+    </update>
+
     <!-- 条件化复活死信任务（乐观锁 CAS 守卫）。
          仅当任务仍为 RUNNING(1) 且 gmt_modified < deadTaskTime（确认超时）时，
          原子置为 WAITING(0)、retry_num +1 并清空 executor。
+         origin_retry_num 同步 +1，保持已消耗次数和动态退避进度不变。
          防止复活已终态任务，或覆盖认领方在超时窗口内刚写入的终态。 -->
     <update id="reviveTask">
         update retry_task
         set status = 0,
             retry_num = retry_num + 1,
+            origin_retry_num = COALESCE(origin_retry_num, retry_num) + 1,
+            active_dedup_key = CONCAT(LEFT(task_code, 128), ':', LEFT(unique_key, 64)),
             executor = NULL,
+            next_plan_time = CURRENT_TIMESTAMP,
             gmt_modified = CURRENT_TIMESTAMP
         where id = #{id,jdbcType=BIGINT}
           and status = 1
-          and gmt_modified &lt; #{deadTaskTime,jdbcType=TIMESTAMP}
+          and gmt_modified &lt; DATE_SUB(CURRENT_TIMESTAMP, INTERVAL #{timeoutSeconds} SECOND)
     </update>
 
     <delete id="deleteById" parameterType="java.lang.Long">

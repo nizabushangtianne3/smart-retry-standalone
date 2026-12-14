@@ -11,7 +11,7 @@
 ### 1.2 软件要求
 - JDK 17+
 - Maven 3.6+
-- Node.js 16+ (仅开发环境需要)
+- Node.js 22.13+、pnpm 11.25.0（仅开发环境需要）
 - MySQL 5.7+ / PostgreSQL 12+ / Oracle 11g+
 
 ## 二、数据库部署
@@ -75,14 +75,16 @@ start.bat
 
 ```yaml
 server:
-  port: 8080  # 修改为实际端口
+  port: 8076  # 修改为实际端口
 
 spring:
   datasource:
-    url: jdbc:mysql://your-db-host:3306/smart_retry?useUnicode=true&characterEncoding=utf8
-    username: your_username
-    password: your_password
+    url: ${SMART_RETRY_WEB_DATASOURCE_URL:jdbc:mysql://your-db-host:3306/retry_task}
+    username: ${SMART_RETRY_WEB_DATASOURCE_USERNAME:your_username}
+    password: ${SMART_RETRY_WEB_DATASOURCE_PASSWORD:}
 ```
+
+生产启动前必须通过环境变量设置 `SMART_RETRY_WEB_DATASOURCE_PASSWORD`；不要将真实密码写入配置文件。
 
 #### 步骤2: 编译打包
 
@@ -94,14 +96,14 @@ mvn clean package -DskipTests
 #### 步骤3: 运行应用
 
 ```bash
-java -jar target/smart-retry-web-1.0.1.jar
+java -jar target/smart-retry-web-1.0.3.jar
 ```
 
 ### 3.3 方式三：后台运行（生产环境）
 
 #### 使用nohup
 ```bash
-nohup java -jar target/smart-retry-web-1.0.1.jar > app.log 2>&1 &
+nohup java -jar target/smart-retry-web-1.0.3.jar > app.log 2>&1 &
 ```
 
 #### 使用systemd（推荐）
@@ -118,7 +120,7 @@ Type=simple
 User=smartretry
 Group=smartretry
 WorkingDirectory=/opt/smart-retry-web
-ExecStart=/usr/bin/java -jar /opt/smart-retry-web/smart-retry-web-1.0.1.jar
+ExecStart=/usr/bin/java -jar /opt/smart-retry-web/smart-retry-web-1.0.3.jar
 SuccessExitStatus=143
 TimeoutStopSec=10
 Restart=on-failure
@@ -142,8 +144,8 @@ sudo systemctl status smart-retry-web
 
 ```bash
 cd smart-retry-web/src/main/resources/smart-retry-ui
-npm install
-npm run dev
+pnpm install --frozen-lockfile
+pnpm dev
 ```
 
 访问 http://localhost:3000
@@ -160,8 +162,8 @@ cd smart-retry-web
 或手动构建：
 ```bash
 cd smart-retry-web/src/main/resources/smart-retry-ui
-npm install
-npm run build
+pnpm install --frozen-lockfile
+pnpm build
 ```
 
 构建后的文件会输出到 `smart-retry-web/src/main/resources/static` 目录。
@@ -175,7 +177,7 @@ mvn clean package -DskipTests
 
 #### 步骤3: 启动应用
 
-前端资源会随后端一起启动，访问 http://your-server-ip:8080
+前端资源会随后端一起启动，访问 http://your-server-ip:8076
 
 ## 五、Nginx反向代理配置（可选）
 
@@ -190,7 +192,7 @@ server {
     # return 301 https://$server_name$request_uri;
 
     location / {
-        proxy_pass http://localhost:8080;
+        proxy_pass http://localhost:8076;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -207,7 +209,7 @@ server {
 #     ssl_certificate_key /path/to/key.pem;
 #     
 #     location / {
-#         proxy_pass http://localhost:8080;
+#         proxy_pass http://localhost:8076;
 #         proxy_set_header Host $host;
 #         proxy_set_header X-Real-IP $remote_addr;
 #         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -227,9 +229,9 @@ FROM openjdk:17-slim
 
 WORKDIR /app
 
-COPY target/smart-retry-web-1.0.1.jar app.jar
+COPY target/smart-retry-web-1.0.3.jar app.jar
 
-EXPOSE 8080
+EXPOSE 8076
 
 ENTRYPOINT ["java", "-jar", "app.jar"]
 ```
@@ -239,7 +241,7 @@ ENTRYPOINT ["java", "-jar", "app.jar"]
 ```bash
 cd smart-retry-web
 mvn clean package -DskipTests
-docker build -t smart-retry-web:1.0.1 .
+docker build -t smart-retry-web:1.0.3 .
 ```
 
 ### 6.3 运行容器
@@ -247,11 +249,11 @@ docker build -t smart-retry-web:1.0.1 .
 ```bash
 docker run -d \
   --name smart-retry-web \
-  -p 8080:8080 \
+  -p 8076:8076 \
   -e SPRING_DATASOURCE_URL=jdbc:mysql://host.docker.internal:3306/smart_retry \
   -e SPRING_DATASOURCE_USERNAME=root \
   -e SPRING_DATASOURCE_PASSWORD=root \
-  smart-retry-web:1.0.1
+  smart-retry-web:1.0.3
 ```
 
 或使用 `docker-compose.yml`：
@@ -274,7 +276,7 @@ services:
   smart-retry-web:
     build: .
     ports:
-      - "8080:8080"
+      - "8076:8076"
     environment:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/smart_retry
       SPRING_DATASOURCE_USERNAME: root
@@ -308,7 +310,7 @@ journalctl -u smart-retry-web -f
 
 访问以下接口检查应用状态：
 ```bash
-curl http://localhost:8080/api/dashboard/data
+curl http://localhost:8076/api/dashboard/data
 ```
 
 ### 7.3 性能调优
@@ -321,7 +323,7 @@ java -jar \
   -Xmx2g \
   -XX:+UseG1GC \
   -XX:MaxGCPauseMillis=200 \
-  smart-retry-web-1.0.1.jar
+  smart-retry-web-1.0.3.jar
 ```
 
 ## 八、常见问题
@@ -341,7 +343,7 @@ java -jar \
 
 增加JVM堆内存：
 ```bash
-java -Xms4g -Xmx4g -jar smart-retry-web-1.0.1.jar
+java -Xms4g -Xmx4g -jar smart-retry-web-1.0.3.jar
 ```
 
 ### 8.4 前端资源404

@@ -24,6 +24,8 @@ public class RetryTaskQuery {
 
     private List<Long> shardingKeyList;
 
+    private Integer timeoutSeconds;
+
 
     private String creator;
 
@@ -66,9 +68,41 @@ public class RetryTaskQuery {
 
     private String uniqueKey;
 
+    private String activeDedupKey;
+
     private Date nextPlanTime;
 
     private Date deadTaskTime;
+
+    private Date cursorNextPlanTime;
+
+    private Long cursorId;
+
+    private boolean scheduleOrder;
+
+    public Date getCursorNextPlanTime() {
+        return cursorNextPlanTime;
+    }
+
+    public void setCursorNextPlanTime(Date cursorNextPlanTime) {
+        this.cursorNextPlanTime = cursorNextPlanTime;
+    }
+
+    public Long getCursorId() {
+        return cursorId;
+    }
+
+    public void setCursorId(Long cursorId) {
+        this.cursorId = cursorId;
+    }
+
+    public boolean isScheduleOrder() {
+        return scheduleOrder;
+    }
+
+    public void setScheduleOrder(boolean scheduleOrder) {
+        this.scheduleOrder = scheduleOrder;
+    }
 
     public Date getDeadTaskTime() {
         return deadTaskTime;
@@ -103,6 +137,14 @@ public class RetryTaskQuery {
 
     public void setUniqueKey(String uniqueKey) {
         this.uniqueKey = uniqueKey;
+    }
+
+    public String getActiveDedupKey() {
+        return activeDedupKey;
+    }
+
+    public void setActiveDedupKey(String activeDedupKey) {
+        this.activeDedupKey = activeDedupKey;
     }
 
     public int getLimit() {
@@ -159,6 +201,14 @@ public class RetryTaskQuery {
 
     public void setShardingKeyList(List<Long> shardingKeyList) {
         this.shardingKeyList = shardingKeyList;
+    }
+
+    public Integer getTimeoutSeconds() {
+        return timeoutSeconds;
+    }
+
+    public void setTimeoutSeconds(Integer timeoutSeconds) {
+        this.timeoutSeconds = timeoutSeconds;
     }
 
     public String getCreator() {

@@ -1,5 +1,6 @@
 server:
   port: 8076
+  address: ${SMART_RETRY_WEB_SERVER_ADDRESS:127.0.0.1}
   servlet:
     context-path: /
 
@@ -15,9 +16,9 @@ spring:
   # 数据源配置（默认MySQL，可根据需要切换）
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: jdbc:mysql://localhost:3306/retry_task?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai
-    username: root
-    password: 123456789
+    url: ${SMART_RETRY_WEB_DATASOURCE_URL:jdbc:mysql://localhost:3306/retry_task?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai}
+    username: ${SMART_RETRY_WEB_DATASOURCE_USERNAME:root}
+    password: ${SMART_RETRY_WEB_DATASOURCE_PASSWORD:}
     
     # PostgreSQL配置示例
     # driver-class-name: org.postgresql.Driver
@@ -43,3 +44,13 @@ mybatis:
 logging:
   config: classpath:logback-spring.xml
   file: smart-retry
+
+smart:
+  retry:
+    web:
+      security:
+        enabled: ${SMART_RETRY_WEB_SECURITY_ENABLED:true}
+        username: ${SMART_RETRY_WEB_SECURITY_USERNAME:admin}
+        password: ${SMART_RETRY_WEB_SECURITY_PASSWORD:}
+      cors:
+        allowed-origins: ${SMART_RETRY_WEB_CORS_ALLOWED_ORIGINS:http://localhost:3000,http://127.0.0.1:3000}

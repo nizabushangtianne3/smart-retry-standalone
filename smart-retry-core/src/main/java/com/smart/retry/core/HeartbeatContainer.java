@@ -10,7 +10,9 @@ import com.smart.retry.common.RetryTaskHeart;
 public class HeartbeatContainer implements RetryContainer {
 
 
-    private RetryTaskHeart heart;
+    private final RetryTaskHeart heart;
+    private boolean started;
+    private boolean destroyed;
 
 
     public HeartbeatContainer(RetryTaskHeart heart) {
@@ -18,14 +20,30 @@ public class HeartbeatContainer implements RetryContainer {
     }
 
     @Override
-    public void start() {
-        heart.initHeart();
-        heart.heartBeat();
-        heart.scrambleDeadSharding();
+    public synchronized void start() {
+        if (started || destroyed) {
+            return;
+        }
+        started = true;
+        try {
+            heart.initHeart();
+            heart.heartBeat();
+            heart.scrambleDeadSharding();
+        } catch (RuntimeException | Error failure) {
+            started = false;
+            heart.destroy();
+            throw failure;
+        }
     }
 
     @Override
-    public void destroy() {
-
+    public synchronized void destroy() {
+        if (destroyed) {
+            return;
+        }
+        destroyed = true;
+        if (started) {
+            heart.destroy();
+        }
     }
 }

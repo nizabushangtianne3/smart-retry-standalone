@@ -26,7 +26,7 @@ if [ $? -ne 0 ]; then
 fi
 
 # 查找jar文件
-JAR_FILE=$(find target -name "smart-retry-web-*.jar" -type f | head -n 1)
+JAR_FILE=$(find target -name "smart-retry-web-*.jar" -type f ! -name "*.original" | head -n 1)
 if [ -z "$JAR_FILE" ]; then
     echo "错误: 未找到生成的jar文件"
     exit 1
@@ -37,7 +37,7 @@ echo "========================================="
 echo "  启动应用..."
 echo "========================================="
 echo "JAR文件: $JAR_FILE"
-echo "访问地址: http://localhost:8080"
+echo "访问地址: http://localhost:8076"
 echo "按 Ctrl+C 停止应用"
 echo "========================================="
 echo ""

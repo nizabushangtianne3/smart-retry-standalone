@@ -290,14 +290,14 @@
    ```
 
 4. **访问系统**
-   浏览器打开 http://localhost:8080
+   浏览器打开 http://localhost:8076
 
 ### 前端开发模式
 
 ```bash
 cd smart-retry-web/src/main/resources/smart-retry-ui
-npm install
-npm run dev
+pnpm install --frozen-lockfile
+pnpm dev
 ```
 
 访问 http://localhost:3000
@@ -316,7 +316,7 @@ npm run dev
 
 3. 运行
    ```bash
-   java -jar target/smart-retry-web-1.0.1.jar
+   java -jar target/smart-retry-web-1.0.3.jar
    ```
 
 ## 注意事项

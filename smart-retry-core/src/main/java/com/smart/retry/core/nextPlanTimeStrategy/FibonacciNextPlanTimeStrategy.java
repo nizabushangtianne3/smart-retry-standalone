@@ -1,5 +1,6 @@
 package com.smart.retry.core.nextPlanTimeStrategy;
 
+import com.smart.retry.common.exception.RetryException;
 import com.smart.retry.common.model.RetryTask;
 
 import java.util.Date;
@@ -17,11 +18,8 @@ class FibonacciNextPlanTimeStrategy implements NextPlanTimeStrategy {
 
     @Override
     public Date nextExecuteTime(RetryTask retryTask) {
-
-        long retryNum = retryTask.getOriginRetryNum() - retryTask.getRetryNum() + 1;
-        long fibonacciNum = fib(retryNum);
-        long nextTime = retryTask.getNextPlanTime().getTime() + fibonacciNum * retryTask.getIntervalSecond() * 1000;
-        return new Date(nextTime);
+        long fibonacciNum = fib(NextPlanTimeStrategyManager.attempt(retryTask));
+        return NextPlanTimeStrategyManager.nextTime(retryTask, fibonacciNum);
     }
 
     private long fib(long n) {
@@ -34,10 +32,14 @@ class FibonacciNextPlanTimeStrategy implements NextPlanTimeStrategy {
             long prev = 1L;
             long result = 0L;
 
-            for (long i = 2L; i <= n; ++i) {
-                result = prev + prevPrev;
-                prevPrev = prev;
-                prev = result;
+            try {
+                for (long i = 2L; i <= n; ++i) {
+                    result = Math.addExact(prev, prevPrev);
+                    prevPrev = prev;
+                    prev = result;
+                }
+            } catch (ArithmeticException exception) {
+                throw new RetryException("fibonacci interval overflows supported time range", exception);
             }
 
             return result;

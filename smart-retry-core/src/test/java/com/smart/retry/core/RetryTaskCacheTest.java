@@ -3,8 +3,6 @@ package com.smart.retry.core;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Field;
-import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
@@ -13,6 +11,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -29,12 +29,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RetryTaskCacheTest {
 
     @BeforeEach
-    void cleanState() throws Exception {
-        Field field = RetryTaskCache.class.getDeclaredField("IN_MEMORY_TASKS");
-        field.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        Set<String> set = (Set<String>) field.get(null);
-        set.clear();
+    void cleanState() {
+        RetryTaskCache.clear();
     }
 
     @Test
@@ -93,6 +89,35 @@ class RetryTaskCacheTest {
         assertTrue(RetryTaskCache.tryMarkIfBelowLimit("k1", 5));
         assertFalse(RetryTaskCache.tryMarkIfBelowLimit("k1", 5));
         assertEquals(1, RetryTaskCache.size());
+    }
+
+    @Test
+    void executionClaim_replacesOnlyQueuedPlaceholder() {
+        Object queuedOwner = new Object();
+        assertTrue(RetryTaskCache.trySchedule("k1", queuedOwner, 1));
+
+        Object executionOwner = RetryTaskCache.claimExecution("k1");
+        assertNotNull(executionOwner);
+        assertNull(RetryTaskCache.claimExecution("k1"));
+        assertTrue(RetryTaskCache.isOwner("k1", executionOwner));
+        assertFalse(RetryTaskCache.isOwner("k1", queuedOwner));
+        assertEquals(1, RetryTaskCache.size());
+    }
+
+    @Test
+    void ownerRelease_doesNotRemoveReplacementPlaceholder() {
+        Object previousOwner = new Object();
+        Object replacementOwner = new Object();
+        assertTrue(RetryTaskCache.trySchedule("k1", previousOwner, 1));
+        RetryTaskCache.unmark("k1", previousOwner);
+        assertTrue(RetryTaskCache.trySchedule("k1", replacementOwner, 1));
+
+        RetryTaskCache.unmark("k1", previousOwner);
+
+        assertTrue(RetryTaskCache.isOwner("k1", replacementOwner));
+        assertEquals(1, RetryTaskCache.size());
+        RetryTaskCache.unmark("k1", replacementOwner);
+        assertEquals(0, RetryTaskCache.size());
     }
 
     @Test

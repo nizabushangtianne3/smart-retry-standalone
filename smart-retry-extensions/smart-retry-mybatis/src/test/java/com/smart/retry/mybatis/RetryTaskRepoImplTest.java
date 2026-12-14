@@ -1,0 +1,370 @@
+package com.smart.retry.mybatis;
+
+import com.smart.retry.common.constant.RetryTaskStatus;
+import com.smart.retry.common.exception.DuplicateActiveRetryTaskException;
+import com.smart.retry.common.exception.RetryException;
+import com.smart.retry.core.ShardingContextHolder;
+import com.smart.retry.mybatis.dao.RetryTaskDao;
+import com.smart.retry.mybatis.entity.RetryTaskDO;
+import com.smart.retry.mybatis.entity.query.RetryTaskQuery;
+import com.smart.retry.mybatis.repo.impl.RetryTaskRepoImpl;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.sql.SQLException;
+import java.util.Collections;
+import java.util.Date;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * @Author smart-retry
+ * @Version RetryTaskRepoImplTest.java, v 0.1 2026年12月13日 12:00 smart-retry
+ * @Description: 校验任务创建幂等契约，不依赖真实数据库
+ */
+class RetryTaskRepoImplTest {
+
+    @BeforeEach
+    void setUp() {
+        ShardingContextHolder.initShardingIndex(Collections.singletonList(0L));
+    }
+
+    @AfterEach
+    void tearDown() {
+        ShardingContextHolder.initShardingIndex(Collections.emptyList());
+    }
+
+    @Test
+    void saveRetryTask_whenActiveDuplicateExists_returnsExistingIdWithoutInsert() {
+        RetryTaskDO existingTask = task(41L);
+        existingTask.setStatus(RetryTaskStatus.RUNNING.getCode());
+        existingTask.setNextPlanTime(new Date(123456L));
+        AtomicInteger insertCount = new AtomicInteger();
+        AtomicReference<RetryTaskQuery> capturedQuery = new AtomicReference<>();
+        RetryTaskDao dao = new StubRetryTaskDao(Collections.singletonList(existingTask), insertCount) {
+            @Override
+            public List<RetryTaskDO> selectByQuery(RetryTaskQuery query) {
+                capturedQuery.set(query);
+                return super.selectByQuery(query);
+            }
+        };
+
+        RetryTaskDO requestedTask = task(777L);
+        requestedTask.setNextPlanTime(new Date(999L));
+        long taskId = new RetryTaskRepoImpl(dao).saveRetryTask(requestedTask);
+
+        assertEquals(41L, taskId);
+        assertEquals(0, insertCount.get());
+        assertNull(capturedQuery.get().getTaskCode());
+        assertNull(capturedQuery.get().getUniqueKey());
+        assertEquals("task-code:unique-key", capturedQuery.get().getActiveDedupKey());
+        assertNull(capturedQuery.get().getStatusList());
+        assertEquals(41L, requestedTask.getId());
+        assertEquals(RetryTaskStatus.RUNNING.getCode(), requestedTask.getStatus());
+        assertEquals(existingTask.getNextPlanTime(), requestedTask.getNextPlanTime());
+    }
+
+    @Test
+    void saveRetryTask_whenFailedDuplicateHasRemainingRetries_returnsExistingIdWithoutInsert() {
+        RetryTaskDO existingTask = task(41L);
+        existingTask.setStatus(RetryTaskStatus.FAIL.getCode());
+        existingTask.setRetryNum(1);
+        AtomicInteger insertCount = new AtomicInteger();
+        AtomicReference<RetryTaskQuery> capturedQuery = new AtomicReference<>();
+        RetryTaskDao dao = new StubRetryTaskDao(Collections.singletonList(existingTask), insertCount) {
+            @Override
+            public List<RetryTaskDO> selectByQuery(RetryTaskQuery query) {
+                capturedQuery.set(query);
+                return super.selectByQuery(query);
+            }
+        };
+
+        long taskId = new RetryTaskRepoImpl(dao).saveRetryTask(task(null));
+
+        assertEquals(41L, taskId);
+        assertEquals(0, insertCount.get());
+        assertEquals("task-code:unique-key", capturedQuery.get().getActiveDedupKey());
+    }
+
+    @Test
+    void saveRetryTask_whenFailedDuplicateHasNoRemainingRetries_insertsNewTask() {
+        RetryTaskDO existingTask = task(41L);
+        existingTask.setStatus(RetryTaskStatus.FAIL.getCode());
+        existingTask.setRetryNum(0);
+        AtomicInteger insertCount = new AtomicInteger();
+        RetryTaskDao dao = new StubRetryTaskDao(Collections.singletonList(existingTask), insertCount);
+
+        long taskId = new RetryTaskRepoImpl(dao).saveRetryTask(task(null));
+
+        assertEquals(99L, taskId);
+        assertEquals(1, insertCount.get());
+    }
+
+    @Test
+    void saveRetryTask_whenLastAttemptIsRunning_returnsExistingIdWithoutInsert() {
+        RetryTaskDO existingTask = task(41L);
+        existingTask.setStatus(RetryTaskStatus.RUNNING.getCode());
+        existingTask.setRetryNum(0);
+        AtomicInteger insertCount = new AtomicInteger();
+        RetryTaskDao dao = new StubRetryTaskDao(Collections.singletonList(existingTask), insertCount);
+
+        long taskId = new RetryTaskRepoImpl(dao).saveRetryTask(task(null));
+
+        assertEquals(41L, taskId);
+        assertEquals(0, insertCount.get());
+    }
+
+    @Test
+    void saveRetryTask_whenBusinessKeyExceedsColumnLengths_rejectsWithoutDatabaseAccess() {
+        String taskCode = repeat('t', 128) + "different-suffix";
+        String uniqueKey = repeat('u', 64) + "different-suffix";
+        AtomicReference<RetryTaskQuery> capturedQuery = new AtomicReference<>();
+        RetryTaskDO existingTask = task(41L);
+        AtomicInteger queryCount = new AtomicInteger();
+        AtomicInteger insertCount = new AtomicInteger();
+        RetryTaskDao dao = new StubRetryTaskDao(Collections.singletonList(existingTask), insertCount) {
+            @Override
+            public List<RetryTaskDO> selectByQuery(RetryTaskQuery query) {
+                capturedQuery.set(query);
+                queryCount.incrementAndGet();
+                return Collections.emptyList();
+            }
+        };
+
+        RetryTaskDO requestedTask = task(null);
+        requestedTask.setTaskCode(taskCode);
+        requestedTask.setUniqueKey(uniqueKey);
+        assertThrows(RetryException.class, () -> new RetryTaskRepoImpl(dao).saveRetryTask(requestedTask));
+        requestedTask.setTaskCode("valid-task-code");
+        assertThrows(RetryException.class, () -> new RetryTaskRepoImpl(dao).saveRetryTask(requestedTask));
+
+        assertEquals(0, queryCount.get());
+        assertEquals(0, insertCount.get());
+        assertNull(capturedQuery.get());
+    }
+
+    @Test
+    void saveRetryTask_whenUnicodeExceedsDatabaseCharacterLimit_rejects() {
+        RetryTaskDO requestedTask = task(null);
+        requestedTask.setTaskCode(repeat('任', 129));
+        assertThrows(RetryException.class, () -> new RetryTaskRepoImpl(
+                new StubRetryTaskDao(Collections.emptyList(), new AtomicInteger())).saveRetryTask(requestedTask));
+        requestedTask.setTaskCode("valid-task-code");
+        requestedTask.setUniqueKey(repeat('键', 65));
+        assertThrows(RetryException.class, () -> new RetryTaskRepoImpl(
+                new StubRetryTaskDao(Collections.emptyList(), new AtomicInteger())).saveRetryTask(requestedTask));
+    }
+
+    @Test
+    void saveRetryTask_whenNoActiveDuplicate_insertsAndReturnsGeneratedId() {
+        AtomicInteger insertCount = new AtomicInteger();
+        RetryTaskDao dao = new StubRetryTaskDao(Collections.emptyList(), insertCount);
+
+        long taskId = new RetryTaskRepoImpl(dao).saveRetryTask(task(null));
+
+        assertEquals(99L, taskId);
+        assertEquals(1, insertCount.get());
+    }
+
+    @Test
+    void saveRetryTask_whenUniqueKeyIsNull_insertsWithoutReusingUnrelatedTask() {
+        AtomicInteger queryCount = new AtomicInteger();
+        AtomicInteger insertCount = new AtomicInteger();
+        RetryTaskDao dao = new StubRetryTaskDao(Collections.singletonList(task(41L)), insertCount) {
+            @Override
+            public List<RetryTaskDO> selectByQuery(RetryTaskQuery query) {
+                queryCount.incrementAndGet();
+                return super.selectByQuery(query);
+            }
+        };
+
+        RetryTaskDO requestedTask = task(null);
+        requestedTask.setUniqueKey(null);
+        long taskId = new RetryTaskRepoImpl(dao).saveRetryTask(requestedTask);
+
+        assertEquals(99L, taskId);
+        assertEquals(1, insertCount.get());
+        assertEquals(0, queryCount.get(), "NULL 键不得退化为不带 unique_key 条件的全表复用查询");
+    }
+
+    @Test
+    void saveRetryTask_whenActiveKeyUniqueConstraintFails_throwsDomainExceptionWithoutQuery() {
+        RuntimeException databaseException = new RuntimeException("insert failed",
+                new SQLException("duplicate active_dedup_key", "23505", 0));
+        AtomicInteger queryCount = new AtomicInteger();
+        RetryTaskDao dao = new StubRetryTaskDao(Collections.emptyList(), new AtomicInteger()) {
+            @Override
+            public List<RetryTaskDO> selectByQuery(RetryTaskQuery query) {
+                queryCount.incrementAndGet();
+                return super.selectByQuery(query);
+            }
+
+            @Override
+            public long insert(RetryTaskDO retryTaskDO) {
+                throw databaseException;
+            }
+        };
+
+        DuplicateActiveRetryTaskException failure = assertThrows(DuplicateActiveRetryTaskException.class,
+                () -> new RetryTaskRepoImpl(dao).saveRetryTask(task(null)));
+
+        assertSame(databaseException, failure.getCause());
+        assertEquals("task-code", failure.getTaskCode());
+        assertEquals("unique-key", failure.getUniqueKey());
+        assertEquals(1, queryCount.get(), "仅允许插入前的幂等查询，冲突后不得补查");
+    }
+
+    @Test
+    void saveRetryTask_whenOtherDatabaseErrorOccurs_preservesOriginalException() {
+        RuntimeException databaseException = new RuntimeException("insert failed",
+                new SQLException("connection reset", "08006", 0));
+        RetryTaskDao dao = new StubRetryTaskDao(Collections.emptyList(), new AtomicInteger()) {
+            @Override
+            public long insert(RetryTaskDO retryTaskDO) {
+                throw databaseException;
+            }
+        };
+
+        RuntimeException failure = assertThrows(RuntimeException.class,
+                () -> new RetryTaskRepoImpl(dao).saveRetryTask(task(null)));
+
+        assertSame(databaseException, failure);
+    }
+
+    @Test
+    void saveRetryTask_whenPrimaryKeyUniqueConstraintFails_preservesOriginalException() {
+        RuntimeException databaseException = new RuntimeException("insert failed",
+                new SQLException("duplicate entry '1' for key 'PRIMARY'", "23000", 1062));
+        RetryTaskDao dao = new StubRetryTaskDao(Collections.emptyList(), new AtomicInteger()) {
+            @Override
+            public long insert(RetryTaskDO retryTaskDO) {
+                throw databaseException;
+            }
+        };
+
+        RuntimeException failure = assertThrows(RuntimeException.class,
+                () -> new RetryTaskRepoImpl(dao).saveRetryTask(task(null)));
+
+        assertSame(databaseException, failure, "主键等其他唯一约束不得误报为活动任务重复");
+    }
+
+    private static RetryTaskDO task(Long id) {
+        RetryTaskDO task = new RetryTaskDO();
+        task.setId(id);
+        task.setTaskCode("task-code");
+        task.setUniqueKey("unique-key");
+        task.setRetryNum(3);
+        task.setStatus(RetryTaskStatus.WAITING.getCode());
+        return task;
+    }
+
+    private static String repeat(char character, int count) {
+        char[] characters = new char[count];
+        java.util.Arrays.fill(characters, character);
+        return new String(characters);
+    }
+
+    private static class StubRetryTaskDao implements RetryTaskDao {
+        private final List<RetryTaskDO> existingTasks;
+        private final AtomicInteger insertCount;
+
+        private StubRetryTaskDao(List<RetryTaskDO> existingTasks, AtomicInteger insertCount) {
+            this.existingTasks = existingTasks;
+            this.insertCount = insertCount;
+        }
+
+        @Override
+        public List<RetryTaskDO> selectByQuery(RetryTaskQuery retryTaskQuery) {
+            if (retryTaskQuery.getActiveDedupKey() != null) {
+                return existingTasks.stream()
+                        .filter(task -> retryTaskQuery.getActiveDedupKey().equals(
+                                task.getTaskCode() + ":" + task.getUniqueKey())
+                                && (task.getStatus() == RetryTaskStatus.WAITING.getCode()
+                                || task.getStatus() == RetryTaskStatus.RUNNING.getCode()
+                                || (task.getStatus() == RetryTaskStatus.FAIL.getCode() && task.getRetryNum() > 0)))
+                        .collect(Collectors.toList());
+            }
+            return existingTasks.stream()
+                    .filter(task -> retryTaskQuery.getTaskCode() == null
+                            || retryTaskQuery.getTaskCode().equals(task.getTaskCode()))
+                    .filter(task -> retryTaskQuery.getUniqueKey() == null
+                            || retryTaskQuery.getUniqueKey().equals(task.getUniqueKey()))
+                    .filter(task -> retryTaskQuery.getStatusList() == null
+                            || retryTaskQuery.getStatusList().contains(task.getStatus()))
+                    .filter(task -> retryTaskQuery.getMinRetryNum() == null
+                            || task.getRetryNum() >= retryTaskQuery.getMinRetryNum())
+                    .collect(Collectors.toList());
+        }
+
+        @Override
+        public long insert(RetryTaskDO retryTaskDO) {
+            insertCount.incrementAndGet();
+            retryTaskDO.setId(99L);
+            return 1L;
+        }
+
+        @Override
+        public int update(RetryTaskDO retryTaskDO) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int claimTask(RetryTaskDO retryTaskDO) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int markTerminal(RetryTaskDO retryTaskDO) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int markNullTaskObjectFail(RetryTaskDO retryTaskDO) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int disableInvalidTask(RetryTaskDO retryTaskDO) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int reviveTask(Long id, Date deadTaskTime, int timeoutSeconds) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int countByQuery(RetryTaskQuery retryTaskQuery) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public RetryTaskDO selectById(Long id) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int deleteById(Long id) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int deleteByGmtCreate(Date gmtCreate, int limitRows, List<Long> shardingKeyList, int status) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int batchDeleteByIds(List<Long> ids) {
+            throw new UnsupportedOperationException();
+        }
+    }
+}

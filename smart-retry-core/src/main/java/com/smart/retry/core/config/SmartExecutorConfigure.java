@@ -170,6 +170,9 @@ public class SmartExecutorConfigure {
         }
 
         public void setTaskMaxExecuteTimeout(int taskMaxExecuteTimeout) {
+            if (taskMaxExecuteTimeout <= 0) {
+                throw new IllegalArgumentException("taskMaxExecuteTimeout must be greater than 0");
+            }
             this.taskMaxExecuteTimeout = taskMaxExecuteTimeout;
         }
 
@@ -312,6 +315,9 @@ public class SmartExecutorConfigure {
         }
 
         public void setKeepAliveSeconds(int keepAliveSeconds) {
+        if (keepAliveSeconds < 0) {
+            throw new IllegalArgumentException("keepAliveSeconds must not be negative");
+        }
             this.keepAliveSeconds = keepAliveSeconds;
         }
     }

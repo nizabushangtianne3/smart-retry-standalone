@@ -30,8 +30,9 @@ echo "========================================"
 echo ""
 
 # 设置JAVA_HOME
-export JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-17.jdk/Contents/Home
-export PATH=$JAVA_HOME/bin:$PATH
+if [ -n "$JAVA_HOME" ]; then
+    export PATH="$JAVA_HOME/bin:$PATH"
+fi
 
 echo "使用 Java 版本:"
 java -version
@@ -53,14 +54,14 @@ echo "  构建完成！"
 echo "========================================"
 echo ""
 echo "构建产物:"
-echo "  JAR文件: target/smart-retry-web-1.0.1.jar"
+echo "  JAR文件: target/smart-retry-web-1.0.3.jar"
 echo ""
 echo "启动应用:"
-echo "  java -jar target/smart-retry-web-1.0.1.jar"
+echo "  java -jar target/smart-retry-web-1.0.3.jar"
 echo ""
 echo "或使用启动脚本:"
-echo "  ./run.sh"
+echo "  ./start.sh"
 echo ""
 echo "访问地址:"
-echo "  http://localhost:8080"
+echo "  http://localhost:8076"
 echo ""

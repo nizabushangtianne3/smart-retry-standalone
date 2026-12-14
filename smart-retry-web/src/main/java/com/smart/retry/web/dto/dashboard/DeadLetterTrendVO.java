@@ -4,18 +4,18 @@ import lombok.Data;
 import java.util.Date;
 
 /**
- * 死信任务趋势数据
+ * 当前终态死信按最后状态更新时间近似分桶的数据。
  */
 @Data
 public class DeadLetterTrendVO {
     
     /**
-     * 时间点
+     * 最后状态更新时间所在小时，不是真实失败事件时间。
      */
     private Date timePoint;
     
     /**
-     * 死信任务数量
+     * 当前仍为 FAIL 且 retry_num=0 的任务数量。
      */
     private Long count;
 }

@@ -20,6 +20,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -60,7 +61,7 @@ public class DefaultInnovationClaimLostTest {
 
         // 2. mock access.claimRetryTask -> 0（认领竞争失败）
         RetryTaskAccess access = mock(RetryTaskAccess.class);
-        when(access.claimRetryTask(anyLong(), anyString(), any(Date.class), anyLong())).thenReturn(0);
+        when(access.claimRetryTask(anyLong(), anyString(), any(Date.class), anyLong(), anyInt())).thenReturn(0);
 
         RetryConfiguration config = mock(RetryConfiguration.class);
         when(config.getRetryTaskAcess()).thenReturn(access);

@@ -27,6 +27,7 @@
         <result column="parameters" jdbcType="CLOB" property="parameters"/>
         <result column="current_log_id" jdbcType="BIGINT" property="currentLogId"/>
         <result column="unique_key" jdbcType="VARCHAR" property="uniqueKey"/>
+        <result column="active_dedup_key" jdbcType="VARCHAR" property="activeDedupKey"/>
         <result column="max_execute_time" jdbcType="INTEGER" property="maxExecuteTime"/>
     </resultMap>
 
@@ -42,7 +43,6 @@
         status,
         delay_second,
         interval_second,
-        delay_second, <!-- 注意：这里有重复项，可能是笔误？ -->
         next_plan_time,
         origin_retry_num,
         next_plan_time_strategy,
@@ -52,6 +52,7 @@
         max_execute_time,
         current_log_id,
         unique_key,
+        active_dedup_key,
         sharding_key
     </sql>
 
@@ -94,15 +95,19 @@
             <if test="maxNextPlanTime!=null">
                 AND next_plan_time &lt;= #{maxNextPlanTime}
             </if>
+            <if test="cursorNextPlanTime != null and cursorId != null">
+                AND (next_plan_time &gt; #{cursorNextPlanTime}
+                    OR (next_plan_time = #{cursorNextPlanTime} AND id &gt; #{cursorId}))
+            </if>
             <if test="minRetryNum!=null">
                 AND retry_num &gt;= #{minRetryNum}
             </if>
             <if test="maxRetryNum!=null">
                 AND retry_num &lt;= #{maxRetryNum}
             </if>
-            <!-- 如果deadTaskTime不为空，则查询dead状态的任务  -->
-            <if test="deadTaskTime!=null">
-                AND gmt_modified &lt; #{deadTaskTime}
+            <!-- 死信列表与复活 CAS 统一使用数据库时钟 -->
+            <if test="timeoutSeconds!=null">
+                AND gmt_modified &lt; SYSDATE - (#{timeoutSeconds} / 86400)
             </if>
             <if test="originRetryNum!=null">
                 AND origin_retry_num = #{originRetryNum}
@@ -119,6 +124,9 @@
             <if test="uniqueKey!=null">
                 and unique_key = #{uniqueKey}
             </if>
+            <if test="activeDedupKey!=null">
+                and active_dedup_key = #{activeDedupKey}
+            </if>
             <if test="executor!=null">
                 AND executor = #{executor}
             </if>
@@ -127,11 +135,12 @@
 
     <!-- INSERT 语句：替换 CURRENT_TIMESTAMP 为 SYSDATE -->
     <insert id="insert" parameterType="com.smart.retry.mybatis.entity.RetryTaskDO">
-        <!-- 如果需要获取自动生成的 ID (通过序列和触发器)，使用 selectKey -->
+        <!-- 应用先取序列并显式插入 id；触发器仅在 id 为 NULL 时兼容旧调用方。 -->
         <selectKey keyProperty="id" resultType="long" order="BEFORE">
             SELECT SEQ_RETRY_TASK_ID.NEXTVAL FROM DUAL
         </selectKey>
         insert into retry_task (
+        id,
         gmt_create,
         gmt_modified,
         task_desc,
@@ -150,9 +159,11 @@
         executor,
         next_plan_time_strategy,
         unique_key,
+        active_dedup_key,
         max_execute_time -- 添加缺失的字段
         )
         values (
+        #{id},
         SYSDATE, -- 替换 CURRENT_TIMESTAMP
         SYSDATE, -- 替换 CURRENT_TIMESTAMP
         #{taskDesc,jdbcType=VARCHAR},
@@ -171,6 +182,12 @@
         #{executor},
         #{nextPlanTimeStrategy},
         #{uniqueKey},
+        CASE WHEN (#{status,jdbcType=TINYINT} = 0 OR #{status,jdbcType=TINYINT} = 1
+              OR (#{status,jdbcType=TINYINT} = 3 AND #{retryNum,jdbcType=INTEGER} > 0))
+            AND #{uniqueKey,jdbcType=VARCHAR} IS NOT NULL
+            AND #{taskCode,jdbcType=VARCHAR} IS NOT NULL
+            THEN SUBSTR(#{taskCode,jdbcType=VARCHAR}, 1, 128) || ':' || SUBSTR(#{uniqueKey,jdbcType=VARCHAR}, 1, 64)
+            ELSE NULL END,
         #{maxExecuteTime} -- 添加缺失的字段值
         )
     </insert>
@@ -183,16 +200,23 @@
         WHERE id = #{id}
     </select>
 
-    <!-- SELECT BY QUERY：替换分页语法 -->
+    <!-- Oracle 11g+ 使用 ROWNUM 分页；先排序再截断，最后应用 offset。 -->
     <select id="selectByQuery" resultMap="BaseResultMap" parameterType="com.smart.retry.mybatis.entity.query.RetryTaskQuery">
-        select
-        <include refid="base_columns"/>
-        from retry_task
-        WHERE
-        <include refid="baseSelectSql"/>
-        order by id
-        <!-- Oracle 12c+ 分页语法 -->
-        OFFSET #{offset} ROWS FETCH NEXT #{limit} ROWS ONLY
+        SELECT * FROM (
+            SELECT page_rows.*, ROWNUM AS row_number_value FROM (
+                SELECT
+                <include refid="base_columns"/>
+                FROM retry_task
+                WHERE
+                <include refid="baseSelectSql"/>
+                <choose>
+                    <when test="scheduleOrder">ORDER BY next_plan_time, id</when>
+                    <otherwise>ORDER BY id</otherwise>
+                </choose>
+            ) page_rows
+            WHERE ROWNUM &lt;= #{offset} + #{limit}
+        )
+        WHERE row_number_value &gt; #{offset}
     </select>
 
     <!-- COUNT 查询保持不变 -->
@@ -261,9 +285,14 @@
                 <if test="maxExecuteTime != null">
                     max_execute_time = #{maxExecuteTime}, -- 添加缺失字段更新
                 </if>
-                <if test="uniqueKey != null">
-                    unique_key = #{uniqueKey}, -- 添加缺失字段更新
-                </if>
+                unique_key = #{uniqueKey,jdbcType=VARCHAR},
+                active_dedup_key = CASE WHEN (#{status,jdbcType=TINYINT} = 0
+                    OR #{status,jdbcType=TINYINT} = 1
+                    OR (#{status,jdbcType=TINYINT} = 3 AND #{retryNum,jdbcType=INTEGER} > 0))
+                    AND #{uniqueKey,jdbcType=VARCHAR} IS NOT NULL
+                    AND #{taskCode,jdbcType=VARCHAR} IS NOT NULL
+                    THEN SUBSTR(#{taskCode,jdbcType=VARCHAR}, 1, 128) || ':' ||
+                        SUBSTR(#{uniqueKey,jdbcType=VARCHAR}, 1, 64) ELSE NULL END,
             </trim>
         </set>
         where id = #{id,jdbcType=BIGINT}
@@ -285,19 +314,33 @@
         update retry_task
         set status = 1,
             retry_num = retry_num - 1,
+            active_dedup_key = CASE WHEN unique_key IS NOT NULL AND task_code IS NOT NULL
+                THEN SUBSTR(task_code, 1, 128) || ':' || SUBSTR(unique_key, 1, 64) ELSE NULL END,
             executor = #{executor,jdbcType=VARCHAR},
             next_plan_time = #{nextPlanTime,jdbcType=TIMESTAMP},
             gmt_modified = SYSDATE
         where id = #{id,jdbcType=BIGINT}
           and status in (0, 3)
           and retry_num &gt;= 1
-        <!-- and sharding_key = #{shardingKey,jdbcType=BIGINT} -->
+          and retry_num = #{expectedRetryNum,jdbcType=INTEGER}
+          and sharding_key = #{shardingKey,jdbcType=BIGINT}
+        <if test="ownerInstanceId != null and ownerInstanceId != ''">
+          and exists (
+            select 1
+            from retry_sharding rs
+            where rs.id = retry_task.sharding_key
+              and rs.instance_id = #{ownerInstanceId,jdbcType=VARCHAR}
+          )
+        </if>
     </update>
 
     <!-- 条件化写入终态（乐观锁 CAS 守卫）。Oracle 使用 SYSDATE 与现有 update 保持一致。 -->
     <update id="markTerminal" parameterType="com.smart.retry.mybatis.entity.RetryTaskDO">
         update retry_task
         set status = #{status,jdbcType=TINYINT},
+            active_dedup_key = CASE WHEN #{status,jdbcType=TINYINT} = 3 AND #{retryNum} > 0
+                AND unique_key IS NOT NULL AND task_code IS NOT NULL
+                THEN SUBSTR(task_code, 1, 128) || ':' || SUBSTR(unique_key, 1, 64) ELSE NULL END,
             next_plan_time = #{nextPlanTime,jdbcType=TIMESTAMP},
             gmt_modified = SYSDATE
             <if test="attribute != null">
@@ -313,6 +356,9 @@
         update retry_task
         set status = 3,
             retry_num = retry_num - 1,
+            active_dedup_key = CASE WHEN retry_num - 1 > 0
+                AND unique_key IS NOT NULL AND task_code IS NOT NULL
+                THEN SUBSTR(task_code, 1, 128) || ':' || SUBSTR(unique_key, 1, 64) ELSE NULL END,
             executor = #{executor,jdbcType=VARCHAR},
             <if test="attribute != null">
                 attribute = #{attribute,jdbcType=CLOB},
@@ -324,16 +370,35 @@
           and retry_num = #{retryNum}
     </update>
 
-    <!-- 条件化复活死信任务（乐观锁 CAS 守卫）。 -->
+    <!-- 原子停用计划时间配置无效的任务。守卫 WAITING/FAIL 与原 retry_num。 -->
+    <update id="disableInvalidTask" parameterType="com.smart.retry.mybatis.entity.RetryTaskDO">
+        update retry_task
+        set status = 3,
+            retry_num = 0,
+            active_dedup_key = NULL,
+            executor = NULL,
+            attribute = #{attribute,jdbcType=CLOB},
+            gmt_modified = SYSDATE
+        where id = #{id,jdbcType=BIGINT}
+          and status in (0, 3)
+          and retry_num = #{retryNum,jdbcType=INTEGER}
+    </update>
+
+    <!-- 条件化复活死信任务（乐观锁 CAS 守卫）。
+         origin_retry_num 同步 +1，保持已消耗次数和动态退避进度不变。 -->
     <update id="reviveTask">
         update retry_task
         set status = 0,
             retry_num = retry_num + 1,
+            origin_retry_num = COALESCE(origin_retry_num, retry_num) + 1,
+            active_dedup_key = CASE WHEN unique_key IS NOT NULL AND task_code IS NOT NULL
+                THEN SUBSTR(task_code, 1, 128) || ':' || SUBSTR(unique_key, 1, 64) ELSE NULL END,
             executor = NULL,
+            next_plan_time = SYSDATE,
             gmt_modified = SYSDATE
         where id = #{id,jdbcType=BIGINT}
           and status = 1
-          and gmt_modified &lt; #{deadTaskTime,jdbcType=TIMESTAMP}
+          and gmt_modified &lt; SYSDATE - (#{timeoutSeconds} / 86400)
     </update>
 
     <!-- DELETE BY GMT_CREATE: 重构为 Oracle 兼容语法 -->
@@ -342,23 +407,31 @@
         DELETE FROM retry_task
         WHERE id IN (
         SELECT id FROM (
-        SELECT id
-        FROM retry_task
-        WHERE gmt_create &lt; #{gmtCreate}
-        AND status = #{status}
-        AND sharding_key IN
-        (<foreach collection="shardingKeyList" index="index" separator="," item="shardingKeyTmp">
-        #{shardingKeyTmp}
-    </foreach>)
-        ORDER BY id
-        FETCH FIRST #{limitRows} ROWS ONLY
+            SELECT id
+            FROM retry_task
+            WHERE gmt_create &lt; #{gmtCreate}
+            AND status = #{status}
+            AND sharding_key IN
+            (<foreach collection="shardingKeyList" index="index" separator="," item="shardingKeyTmp">
+                #{shardingKeyTmp}
+            </foreach>)
+            ORDER BY id
         ) subquery
+        WHERE ROWNUM &lt;= #{limitRows}
         )
 
 
 
 
 
+    </delete>
+
+    <delete id="batchDeleteByIds">
+        DELETE FROM retry_task
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
     </delete>
 
 </mapper>

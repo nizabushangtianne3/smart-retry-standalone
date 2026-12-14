@@ -21,9 +21,11 @@ public interface RetryTaskDao {
 
     /**
      * 原子认领任务（乐观锁 CAS）。
-     * 单参数，XML 直接引用 {@code #{id}} / {@code #{executor}} / {@code #{nextPlanTime}} / {@code #{shardingKey}}。
+     * 单参数，XML 直接引用 {@code #{id}} / {@code #{executor}} / {@code #{nextPlanTime}} /
+     * {@code #{shardingKey}} / {@code #{expectedRetryNum}} / {@code #{ownerInstanceId}}。
      *
-     * @param retryTaskDO 仅需设置 id / executor / nextPlanTime / shardingKey 四个字段
+     * @param retryTaskDO 设置 id / executor / nextPlanTime / shardingKey / expectedRetryNum；
+     *                    ownerInstanceId 非空时额外校验当前分片持有者
      * @return 受影响行数：1=认领成功，0=已被他人认领/状态不满足
      */
     int claimTask(RetryTaskDO retryTaskDO);
@@ -49,6 +51,14 @@ public interface RetryTaskDao {
     int markNullTaskObjectFail(RetryTaskDO retryTaskDO);
 
     /**
+     * 原子停用计划时间配置无效的任务。
+     *
+     * @param retryTaskDO 需设置 id / retryNum / attribute
+     * @return 受影响行数：1=停用成功，0=任务状态或次数已变化
+     */
+    int disableInvalidTask(RetryTaskDO retryTaskDO);
+
+    /**
      * 条件化复活死信任务（乐观锁 CAS 守卫）。
      * 守卫：status = 1 且 gmt_modified < #{deadTaskTime}。
      *
@@ -56,7 +66,8 @@ public interface RetryTaskDao {
      * @param deadTaskTime 超时判定时间点
      * @return 受影响行数：1=复活成功，0=任务已终态/已被其他实例复活
      */
-    int reviveTask(@Param("id") Long id, @Param("deadTaskTime") Date deadTaskTime);
+    int reviveTask(@Param("id") Long id, @Param("deadTaskTime") Date deadTaskTime,
+                   @Param("timeoutSeconds") int timeoutSeconds);
 
 
     int countByQuery(RetryTaskQuery retryTaskQuery);

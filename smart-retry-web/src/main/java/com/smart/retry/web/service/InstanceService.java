@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * 实例管理服务
@@ -25,6 +26,8 @@ import java.util.List;
 @RequiredArgsConstructor
 public class InstanceService {
 
+    private static final Pattern INSTANCE_ID_PATTERN = Pattern.compile(InstanceUpdateRequest.INSTANCE_ID_PATTERN);
+    private static final int UNASSIGNED_SHARDING_STATUS = 0;
 
     private static final Logger log = LoggerFactory.getLogger(InstanceService.class);
     
@@ -65,14 +68,28 @@ public class InstanceService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void updateInstance(InstanceUpdateRequest request) {
-        // 校验instanceId格式
-        if (!request.getInstanceId().matches("^\\d+\\.\\d+\\.\\d+\\.\\d+:\\d+$")) {
-            throw new BusinessException(400, "instanceId必须是ip:port格式，例如：192.168.1.100:8080");
+        if (request.getInstanceId() == null || !INSTANCE_ID_PATTERN.matcher(request.getInstanceId()).matches()) {
+            throw new BusinessException(400, "instanceId必须是IPv4:端口，可附加启动UUID");
+        }
+
+        RetryShardingDO current = retryShardingDao.selectById(request.getId());
+        if (current == null) {
+            throw new BusinessException(404, "实例不存在，更新失败");
+        }
+        if (current.getStatus() != UNASSIGNED_SHARDING_STATUS) {
+            throw new BusinessException(409, "活跃分片正在执行任务，不能修改实例ID");
         }
         
         int result = retryShardingDao.updateInstanceId(request.getId(), request.getInstanceId());
         if (result == 0) {
-            throw new BusinessException("更新失败，实例不存在");
+            current = retryShardingDao.selectById(request.getId());
+            if (current == null) {
+                throw new BusinessException(404, "实例不存在，更新失败");
+            }
+            if (current.getStatus() != UNASSIGNED_SHARDING_STATUS) {
+                throw new BusinessException(409, "分片状态已变化，活跃分片不能修改实例ID");
+            }
+            throw new BusinessException(409, "实例ID已被其他分片使用，不能合并分片归属");
         }
         
         log.info("[InstanceService#updateInstance]更新实例成功，id: {}, instanceId: {}", request.getId(), request.getInstanceId());
@@ -86,7 +103,7 @@ public class InstanceService {
         // 查询分片信息
         RetryShardingDO shardingDO = retryShardingDao.selectById(id);
         if (shardingDO == null) {
-            throw new BusinessException("实例不存在");
+            throw new BusinessException(404, "实例不存在");
         }
             
         // 校验当前实例下是否存在不能删除的任务
@@ -94,7 +111,7 @@ public class InstanceService {
         int undeletableCount = retryTaskDao.countUndeletableTasksByShardingKey(shardingDO.getId());
         if (undeletableCount > 0) {
             throw new BusinessException(
-                String.format("该实例下存在%d个待执行、执行中或可重试的任务，无法删除。请先处理相关任务。", undeletableCount)
+                409, String.format("该实例下存在%d个待执行、执行中或可重试的任务，无法删除。请先处理相关任务。", undeletableCount)
             );
         }
             
@@ -104,10 +121,10 @@ public class InstanceService {
         //retryTaskDao.deleteByShardingKey(shardingDO.getId());
         //log.info("[InstanceService#deleteInstance]删除实例下的所有任务成功，id: {}, instanceId: {}", id, shardingDO.getInstanceId());
             
-        // 删除实例
+        // 原子删除实例：SQL 内再次校验不存在活动任务，防止预检后新增任务竞态。
         int result = retryShardingDao.deleteById(id);
         if (result == 0) {
-            throw new BusinessException("删除实例失败");
+            throw new BusinessException(409, "实例不存在或存在待执行、执行中或可重试任务，无法删除");
         }
             
         log.info("[InstanceService#deleteInstance]删除实例成功，id: {}, instanceId: {}", id, shardingDO.getInstanceId());

@@ -32,7 +32,8 @@ public class JsonSerializer implements SmartSerializer {
         for (int i = 0; i < args.length; i++) {
             SerializerObject serializerObject = new SerializerObject();
             serializerObject.setIndex(i);
-            serializerObject.setParamName(names[i]);
+            serializerObject.setParamName(names != null && names.length == parameters.length
+                    ? names[i] : parameters[i].getName());
             serializerObject.setParamVal(GsonTool.toJsonStringIgnoreNull(args[i]));
             serializerObject.setClassName(parameters[i].getParameterizedType().getTypeName());
             objectList.add(serializerObject);

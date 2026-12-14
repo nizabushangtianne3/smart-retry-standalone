@@ -9,7 +9,6 @@
 		<result column="creator_id" property="creatorId"/>
 		<result column="instance_id" property="instanceId"/>
 		<result column="status" property="status"/>
-		<result column="status" property="status"/>
 		<result column="last_heartbeat" property="lastHeartbeat"/>
 	</resultMap>
 
@@ -48,20 +47,19 @@
 
     <!-- 兼容 PostgreSQL -->
     <update id="scrambleDeadSharding"  parameterType="map">
-        WITH expired AS (
-        SELECT id
-        FROM retry_sharding
-        WHERE last_heartbeat &lt; NOW() - (#{timeout}::text || ' seconds')::interval
-        ORDER BY id
-        LIMIT 1
-        )
         UPDATE retry_sharding
         SET
         status = #{status},
         instance_id = #{instanceId},
         last_heartbeat = NOW()
-        FROM expired
-        WHERE retry_sharding.id = expired.id
+        WHERE retry_sharding.id = (
+            SELECT id
+            FROM retry_sharding
+            WHERE last_heartbeat &lt; NOW() - (#{timeout}::text || ' seconds')::interval
+            ORDER BY id
+            LIMIT 1
+        )
+          AND retry_sharding.last_heartbeat &lt; NOW() - (#{timeout}::text || ' seconds')::interval
     </update>
 
 
@@ -74,5 +72,38 @@
 		instance_id = #{instanceId}
 	</update>
 
+	<select id="selectAllWithPage" resultMap="RetryTaskMAP">
+		SELECT <include refid="all_column"/>
+		FROM retry_sharding
+		<where>
+			<if test="creatorId != null and creatorId != ''">
+				AND creator_id LIKE '%' || #{creatorId} || '%'
+			</if>
+			<if test="instanceId != null and instanceId != ''">
+				AND instance_id LIKE '%' || #{instanceId} || '%'
+			</if>
+		</where>
+		ORDER BY id DESC
+		LIMIT #{limit} OFFSET #{offset}
+	</select>
+
+	<select id="countAll" resultType="java.lang.Long">
+		SELECT COUNT(*)
+		FROM retry_sharding
+		<where>
+			<if test="creatorId != null and creatorId != ''">
+				AND creator_id LIKE '%' || #{creatorId} || '%'
+			</if>
+			<if test="instanceId != null and instanceId != ''">
+				AND instance_id LIKE '%' || #{instanceId} || '%'
+			</if>
+		</where>
+	</select>
+
+	<select id="selectById" parameterType="java.lang.Long" resultMap="RetryTaskMAP">
+		SELECT <include refid="all_column"/>
+		FROM retry_sharding
+		WHERE id = #{id}
+	</select>
 
 </mapper>

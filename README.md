@@ -166,13 +166,14 @@ preloadWindow = taskFindInterval × scanPreloadMultiplier
 | 保护机制 | 控制点 | 默认值                            | 说明 |
 |---------|--------|--------------------------------|------|
 | `maxInMemory` | Producer 扫描上限 | 3000(系统默认)                     | 内存中任务数达上限后，Producer 跳过本轮扫描，避免无限膨胀 |
-| `inMemoryTaskKeys` | 去重 + 容量感知 | —                              | 基于 `ConcurrentHashMap`，相同 `uniqueKey` 只入队一次 |
+| `RetryTaskCache` | 去重 + 容量感知 | —                              | 同步集合以数据库任务 ID 去重；同一任务只保留一个内存占位 |
 | `consumerQueue` | 线程池队列 | 3000(系统默认)+100（`ArrayBlockingQueue`） | 有界队列 + `CallerRunsPolicy`，队列满时调度线程同步执行 |
-| `afterExecute` 清理 | 执行完毕释放 | —                              | 任务执行完后立即从 `inMemoryTaskKeys` 移除，释放内存 |
+| `afterExecute` 占位维护 | 终态释放、重试保留 | —                          | 成功或次数耗尽释放占位；需重试时保留所有权并重新入队，防止重复加载 |
 
 #### 调度线程安全
 
 - `SchedulerThread` 单线程从 `DelayQueue.take()`，天然避免并发出队问题
+- 每个内存占位携带所有权令牌；旧调度项或旧执行方只能释放自己的占位，不能清除新执行方的占位。
 - 任务执行前 **二次校验 DB 状态**（`validateTaskInDB`）：检查任务是否仍为 WAITING/FAIL、retryNum > 0、分片归属正确
 - 校验失败则移除内存标记，不影响其他任务
 - ConsumerTask 异常被 `catch Throwable` 兜底，不会中断调度线程
@@ -204,7 +205,7 @@ preloadWindow = taskFindInterval × scanPreloadMultiplier
 
 ### 2. 创建数据库表
 
-执行 SQL 初始化重试任务表（以 MySQL 为例）：
+执行 SQL 初始化重试任务表。以下 MySQL 示例省略部分可选业务字段；**完整的三库脚本及已有表升级步骤以 [doc/README.md](doc/README.md) 为准**：
 
 ```sql
 CREATE TABLE `retry_sharding` (
@@ -239,14 +240,18 @@ CREATE TABLE `retry_task` (
   `origin_retry_num` int DEFAULT NULL COMMENT '存放任务原始的次数',
   `current_log_id` bigint DEFAULT NULL COMMENT '当前运行日志id',
   `unique_key` varchar(64) DEFAULT NULL COMMENT '唯一标识',
+  `active_dedup_key` varchar(193) DEFAULT NULL COMMENT '活动任务去重键，值为task_code:unique_key，终态为NULL',
   `next_plan_time_strategy` int DEFAULT NULL,
   KEY `idx_next_plan_time` (`next_plan_time`),
   KEY `idx_status_sharding_key_next_plan_time_retry_num` (`status`,sharding_key,`next_plan_time`,`retry_num`),
   KEY `idx_gmt_create_sharding_key` (`gmt_create`,`sharding_key`),
-  KEY `idx_unique_key` (`unique_key`)
-) ENGINE=InnoDB AUTO_INCREMENT=1094 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='重试任务表';
+  KEY `idx_unique_key` (`unique_key`),
+  UNIQUE KEY `uk_retry_task_active_dedup` (`active_dedup_key`)
+) ENGINE=InnoDB AUTO_INCREMENT=1094 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='重试任务表';
 
 ```
+
+> 同一 `task_code + unique_key` 只允许一个活动任务。活动任务包括待执行、执行中及仍有剩余次数的失败任务，其 `active_dedup_key` 为 `task_code:unique_key`；成功或次数耗尽后该字段置为 `NULL`，可创建下一轮任务。数据库在该字段上建立单列唯一索引，兼容 Oracle 的多 NULL 语义。并发创建遇到唯一约束冲突时抛出异常并回滚。`task_code` 限制 128 个 Unicode 字符，`unique_key` 限制 64 个 Unicode 字符，超限直接拒绝，不按截断值合并不同业务键。已有表必须按 [数据库升级步骤](doc/README.md#已有表升级) 清理遗留重复、添加字段与唯一索引；Oracle/PostgreSQL 脚本位于 `doc/`。
 
 ### 3. 配置 application.yml
 
@@ -412,6 +417,14 @@ public void testInvokeTask() {
 
 适用于**已有方法需自动重试**的场景，无需写监听器。
 
+同一类的重载方法使用参数类型短签名区分；无重载方法继续使用旧版 `Class#method` 任务编码，已有数据库任务可在升级后恢复。旧版重载任务按序列化参数类型匹配唯一方法，无法消歧时保持未注册处理，不调用错误重载。方法标识超过 128 个字符时生成稳定短标识；旧超长键不在兼容保证范围内。参数序列化按参数下标与声明类型恢复，不依赖编译时保留参数名。
+
+> 远程重试通过 Spring 的 `AopUtils.selectInvocableMethod` 选择可调用方法，并沿用 `AopUtils.invokeJoinpointUsingReflection` 反射调用，因此 JDK 接口代理（仅暴露接口）上的 `@RetryOnMethod` 方法在扫描和回放阶段都能命中同一个代理调用链，不会出现 `object is not an instance of declaring class`；业务异常按原始异常类型向上传播。
+
+> 重试执行是至少一次语义：超时复活或接管不能取消已进入业务代码的旧调用，CAS 只防止旧结果覆盖新结果。业务处理器必须自行保证副作用幂等，不能将框架理解为业务至多一次执行。
+
+> `maxAttempt`、`firstDelaySecond`、`intervalSecond` 必须大于 0，否则在任务持久化前抛出 `RetryException`。`include` 与 `exclude` 同时配置时，`exclude` 优先；若任务已延迟到原计划时间之后，后续间隔从实际执行时刻计算，不再追赶过期计划而连续执行。若任务下次执行时间因参数非法或数值溢出无法计算，调度器会将该任务原子停用为 `FAIL`、`retryNum=0`，清理活动去重键并记录失败原因，避免按旧计划时间反复入队。
+
 ```java
 @Service
 public class OrderService {
@@ -494,7 +507,7 @@ public class EmailAlertNotify implements RetryTaskNotify {
 | 配置项 | 类型 | 默认值 | 说明 |
 |-------|------|--------|------|
 | `dead-task.dead-task-check` | `boolean` | `false` | 是否开启死信检测。开启后，任务执行超时会被自动重置为 WAITING 状态重新调度 |
-| `dead-task.task-max-execute-timeout` | `int` | `1800`（30分钟） | 任务执行超时阈值（秒）。超过此时间任务仍为 RUNNING 状态，视为死信 |
+| `dead-task.task-max-execute-timeout` | `int` | `1800`（30分钟） | 任务执行超时阈值（秒），必须大于 0。超过此时间任务仍为 RUNNING 状态，视为死信；复活时会把下次执行时间刷新为当前数据库时间 |
 
 ### 历史清理
 
@@ -569,7 +582,26 @@ public class EmailAlertNotify implements RetryTaskNotify {
     - `delaySecond` 只影响**第一次执行**
     - `intervalSecond` 影响**后续重试间隔**
 
+3. **死信检测与复活**
+    - `dead-task.task-max-execute-timeout` 必须大于 0，否则应用配置绑定失败
+    - 超时死信复活时会把 `nextPlanTime` 刷新为数据库当前时间，避免任务沿用旧计划时间立即重入队
+    - 死信复活是至少一次语义，无法取消仍在业务代码中执行的旧调用，业务处理器仍需保证幂等
+
 ### 常见问题
 
+## 发布
+
+正式发布使用 GitHub Release，不等同于发布到 Maven Central。发布流程会重新执行前端构建、静态产物漂移检查和全量 Maven 测试，校验标签版本与 POM 一致，并上传可运行 Web JAR、三份数据库脚本及 SHA256 校验文件。
+
+1. 递增根 POM 的 `version`、`smart.retry.version` 以及所有子模块的父版本，完成变更后合并到 `main`。
+2. 确认提交已通过 CI；历史标签不得移动或删除。
+3. 在已验证的提交上创建并推送标签，例如：
+
+   ```bash
+   git tag -a v1.0.3 <已验证提交> -m "Release v1.0.3"
+   git push origin v1.0.3
+   ```
+
+`.github/workflows/release.yml` 只接受 `v*` 标签，且要求标签提交已包含在远端 `main`。同名 Release 资产不允许覆盖。
 
 

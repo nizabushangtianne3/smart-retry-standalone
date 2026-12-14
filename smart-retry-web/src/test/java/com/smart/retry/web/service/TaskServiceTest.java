@@ -1,0 +1,371 @@
+package com.smart.retry.web.service;
+
+import com.smart.retry.common.constant.RetryTaskStatus;
+import com.smart.retry.web.dao.RetryShardingDao;
+import com.smart.retry.web.dao.RetryTaskDao;
+import com.smart.retry.web.dto.task.TaskQueryRequest;
+import com.smart.retry.web.dto.task.TaskUpdateRequest;
+import com.smart.retry.web.dto.task.TaskCreateRequest;
+import com.smart.retry.web.entity.RetryShardingDO;
+import com.smart.retry.web.entity.RetryTaskDO;
+import com.smart.retry.web.entity.query.RetryTaskQuery;
+import com.smart.retry.web.exception.BusinessException;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DuplicateKeyException;
+
+import java.sql.SQLException;
+import java.util.Arrays;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class TaskServiceTest {
+
+    private final RetryTaskDao taskDao = mock(RetryTaskDao.class);
+    private final RetryShardingDao shardingDao = mock(RetryShardingDao.class);
+    private final TaskService service = new TaskService(taskDao, shardingDao);
+
+    @BeforeEach
+    void validShardingByDefault() {
+        RetryShardingDO sharding = new RetryShardingDO();
+        sharding.setInstanceId("127.0.0.1:8080");
+        when(shardingDao.selectById(1L)).thenReturn(sharding);
+    }
+
+    @Test
+    void createRejectsMissingShardingBeforeInsert() {
+        when(shardingDao.selectById(1L)).thenReturn(null);
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> service.createTask(createRequest()));
+
+        assertEquals(409, failure.getCode());
+        verify(taskDao, never()).insert(any());
+    }
+
+    @Test
+    void updateWhenAtomicGuardRejectsThrowsConflict() {
+        RetryTaskDO task = task(RetryTaskStatus.FAIL.getCode(), 2);
+        when(taskDao.selectById(1L)).thenReturn(task);
+        when(taskDao.updateIfUnchanged(any(), anyInt(), anyInt())).thenReturn(0);
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> service.updateTask(request(RetryTaskStatus.WAITING.getCode(), 2)));
+
+        assertEquals(409, failure.getCode());
+    }
+
+    @Test
+    void updatePassesReadSnapshotAsOptimisticGuard() {
+        RetryTaskDO task = task(RetryTaskStatus.FAIL.getCode(), 2);
+        when(taskDao.selectById(1L)).thenReturn(task);
+        when(taskDao.updateIfUnchanged(any(), anyInt(), anyInt())).thenReturn(1);
+
+        service.updateTask(request(RetryTaskStatus.WAITING.getCode(), 4));
+
+        ArgumentCaptor<RetryTaskDO> captor = ArgumentCaptor.forClass(RetryTaskDO.class);
+        verify(taskDao).updateIfUnchanged(captor.capture(),
+                org.mockito.ArgumentMatchers.eq(RetryTaskStatus.FAIL.getCode()),
+                org.mockito.ArgumentMatchers.eq(2));
+        assertEquals(RetryTaskStatus.WAITING.getCode(), captor.getValue().getStatus());
+        assertEquals(4, captor.getValue().getRetryNum());
+    }
+
+    @Test
+    void exhaustedTaskCannotBeResetToWaiting() {
+        when(taskDao.selectById(1L)).thenReturn(task(RetryTaskStatus.FAIL.getCode(), 0));
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> service.updateTask(request(RetryTaskStatus.WAITING.getCode(), 0)));
+
+        assertEquals(400, failure.getCode());
+        verify(taskDao, never()).update(any());
+    }
+
+    @Test
+    void waitingTaskCannotBeExhaustedWithoutStatusChange() {
+        when(taskDao.selectById(1L)).thenReturn(task(RetryTaskStatus.WAITING.getCode(), 2));
+        TaskUpdateRequest request = new TaskUpdateRequest();
+        request.setId(1L);
+        request.setRetryNum(0);
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> service.updateTask(request));
+
+        assertEquals(400, failure.getCode());
+        verify(taskDao, never()).update(any());
+    }
+
+    @Test
+    void waitingTaskCanBecomeTerminalWithZeroRetries() {
+        when(taskDao.selectById(1L)).thenReturn(task(RetryTaskStatus.WAITING.getCode(), 2));
+        when(taskDao.updateIfUnchanged(any(), anyInt(), anyInt())).thenReturn(1);
+
+        service.updateTask(request(RetryTaskStatus.FAIL.getCode(), 0));
+
+        verify(taskDao).updateIfUnchanged(any(), anyInt(), anyInt());
+    }
+
+    @Test
+    void retryCountAdjustmentPreservesConsumedAttempts() {
+        RetryTaskDO task = task(RetryTaskStatus.WAITING.getCode(), 8);
+        task.setOriginRetryNum(10);
+        when(taskDao.selectById(1L)).thenReturn(task);
+        when(taskDao.updateIfUnchanged(any(), anyInt(), anyInt())).thenReturn(1);
+
+        service.updateTask(request(RetryTaskStatus.WAITING.getCode(), 12));
+        ArgumentCaptor<RetryTaskDO> captor = ArgumentCaptor.forClass(RetryTaskDO.class);
+        verify(taskDao, times(1)).updateIfUnchanged(captor.capture(), anyInt(), anyInt());
+        assertEquals(12, captor.getValue().getRetryNum());
+        assertEquals(14, captor.getValue().getOriginRetryNum());
+
+        task.setRetryNum(12);
+        task.setOriginRetryNum(14);
+        service.updateTask(request(RetryTaskStatus.WAITING.getCode(), 4));
+        verify(taskDao, times(2)).updateIfUnchanged(captor.capture(), anyInt(), anyInt());
+        assertEquals(4, captor.getValue().getRetryNum());
+        assertEquals(6, captor.getValue().getOriginRetryNum());
+    }
+
+    @Test
+    void waitingTaskCanKeepWaitingStatusWhileEditingRetryCount() {
+        RetryTaskDO task = task(RetryTaskStatus.WAITING.getCode(), 2);
+        task.setOriginRetryNum(2);
+        when(taskDao.selectById(1L)).thenReturn(task);
+        when(taskDao.updateIfUnchanged(any(), anyInt(), anyInt())).thenReturn(1);
+
+        service.updateTask(request(RetryTaskStatus.WAITING.getCode(), 3));
+
+        ArgumentCaptor<RetryTaskDO> captor = ArgumentCaptor.forClass(RetryTaskDO.class);
+        verify(taskDao).updateIfUnchanged(captor.capture(), anyInt(), anyInt());
+        assertEquals(RetryTaskStatus.WAITING.getCode(), captor.getValue().getStatus());
+        assertEquals(3, captor.getValue().getRetryNum());
+        assertEquals(3, captor.getValue().getOriginRetryNum());
+    }
+
+    @Test
+    void deleteWhenAtomicGuardRejectsThrowsConflict() {
+        when(taskDao.selectById(1L)).thenReturn(task(RetryTaskStatus.FAIL.getCode(), 0));
+        when(taskDao.deleteById(1L)).thenReturn(0);
+
+        BusinessException failure = assertThrows(BusinessException.class, () -> service.deleteTask(1L));
+
+        assertEquals(409, failure.getCode());
+    }
+
+    @Test
+    void batchDeleteWhenAnyTaskIsRunningRejectsWholeBatch() {
+        when(taskDao.batchDeleteByIds(any())).thenReturn(1);
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> service.batchDeleteTasks(Arrays.asList(1L, 2L)));
+
+        assertEquals(409, failure.getCode());
+    }
+
+    @Test
+    void duplicateBatchIdsAreRejectedBeforeDelete() {
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> service.batchDeleteTasks(Arrays.asList(1L, 1L)));
+
+        assertEquals(400, failure.getCode());
+        verify(taskDao, never()).batchDeleteByIds(any());
+    }
+
+    @Test
+    void createPersistsOptionalUniqueKey() {
+        when(taskDao.insert(any())).thenAnswer(invocation -> {
+            RetryTaskDO task = invocation.getArgument(0);
+            task.setId(8L);
+            assertEquals("business-1", task.getUniqueKey());
+            return 1L;
+        });
+
+        assertEquals(8L, service.createTask(createRequest()));
+    }
+
+    @Test
+    void createTreatsBlankUniqueKeyAsOptional() {
+        TaskCreateRequest request = createRequest();
+        request.setUniqueKey("  ");
+        when(taskDao.insert(any())).thenAnswer(invocation -> {
+            RetryTaskDO task = invocation.getArgument(0);
+            task.setId(9L);
+            assertNull(task.getUniqueKey());
+            return 1L;
+        });
+
+        assertEquals(9L, service.createTask(request));
+    }
+
+    @Test
+    void createMapsActiveDedupConstraintConflictTo409() {
+        DuplicateKeyException duplicate = activeDedupConflict();
+        when(taskDao.insert(any())).thenThrow(duplicate);
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> service.createTask(createRequest()));
+
+        assertEquals(409, failure.getCode());
+        assertSame(duplicate, failure.getCause());
+    }
+
+    @Test
+    void createDoesNotMisclassifyOtherUniqueConstraint() {
+        DuplicateKeyException duplicate = new DuplicateKeyException("duplicate primary",
+                new SQLException("Duplicate entry '1' for key 'PRIMARY'", "23000", 1062));
+        when(taskDao.insert(any())).thenThrow(duplicate);
+
+        DuplicateKeyException failure = assertThrows(DuplicateKeyException.class,
+                () -> service.createTask(createRequest()));
+
+        assertSame(duplicate, failure);
+    }
+
+    @Test
+    void updateMapsActiveDedupConstraintConflictTo409() {
+        DuplicateKeyException duplicate = activeDedupConflict();
+        when(taskDao.selectById(1L)).thenReturn(task(RetryTaskStatus.FAIL.getCode(), 2));
+        when(taskDao.updateIfUnchanged(any(), anyInt(), anyInt())).thenThrow(duplicate);
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> service.updateTask(request(RetryTaskStatus.WAITING.getCode(), 2)));
+
+        assertEquals(409, failure.getCode());
+        assertSame(duplicate, failure.getCause());
+    }
+
+    @Test
+    void updateDoesNotMisclassifyOtherUniqueConstraint() {
+        DuplicateKeyException duplicate = new DuplicateKeyException("duplicate primary",
+                new SQLException("Duplicate entry '1' for key 'PRIMARY'", "23000", 1062));
+        when(taskDao.selectById(1L)).thenReturn(task(RetryTaskStatus.FAIL.getCode(), 2));
+        when(taskDao.updateIfUnchanged(any(), anyInt(), anyInt())).thenThrow(duplicate);
+
+        DuplicateKeyException failure = assertThrows(DuplicateKeyException.class,
+                () -> service.updateTask(request(RetryTaskStatus.WAITING.getCode(), 2)));
+
+        assertSame(duplicate, failure);
+    }
+
+    @Test
+    void createRejectsNonPositiveDelay() {
+        TaskCreateRequest request = createRequest();
+        request.setDelaySecond(0);
+
+        BusinessException failure = assertThrows(BusinessException.class, () -> service.createTask(request));
+
+        assertEquals(400, failure.getCode());
+        verify(taskDao, never()).insert(any());
+    }
+
+    @Test
+    void createRejectsExplicitNullTimingParameters() {
+        TaskCreateRequest request = createRequest();
+        request.setDelaySecond(null);
+
+        BusinessException failure = assertThrows(BusinessException.class, () -> service.createTask(request));
+
+        assertEquals(400, failure.getCode());
+        verify(taskDao, never()).insert(any());
+    }
+
+    @Test
+    void queryPassesCreatorAndLoadsShardingsInOneBatch() {
+        RetryTaskDO first = task(RetryTaskStatus.WAITING.getCode(), 2);
+        first.setShardingKey(1L);
+        RetryTaskDO second = task(RetryTaskStatus.WAITING.getCode(), 2);
+        second.setShardingKey(2L);
+        when(taskDao.countByQuery(any())).thenReturn(2);
+        when(taskDao.selectByQuery(any())).thenReturn(Arrays.asList(first, second));
+
+        RetryShardingDO firstSharding = new RetryShardingDO();
+        firstSharding.setId(1L);
+        firstSharding.setInstanceId("127.0.0.1:8080");
+        RetryShardingDO secondSharding = new RetryShardingDO();
+        secondSharding.setId(2L);
+        secondSharding.setInstanceId("127.0.0.1:8081");
+        when(shardingDao.selectByIds(anyList())).thenReturn(Arrays.asList(firstSharding, secondSharding));
+
+        TaskQueryRequest request = new TaskQueryRequest();
+        request.setCreator("custom");
+        service.queryTasks(request);
+
+        ArgumentCaptor<RetryTaskQuery> queryCaptor = ArgumentCaptor.forClass(RetryTaskQuery.class);
+        verify(taskDao).countByQuery(queryCaptor.capture());
+        assertEquals("custom", queryCaptor.getValue().getCreator());
+        verify(shardingDao).selectByIds(eq(Arrays.asList(1L, 2L)));
+        verify(shardingDao, never()).selectById(anyLong());
+    }
+
+    @Test
+    void shardingOptionsUseDedicatedUnlimitedQuery() {
+        RetryShardingDO first = new RetryShardingDO();
+        first.setId(1L);
+        first.setInstanceId("127.0.0.1:8080");
+        RetryShardingDO second = new RetryShardingDO();
+        second.setId(2L);
+        second.setInstanceId("127.0.0.1:8081");
+        when(shardingDao.selectShardingOptions()).thenReturn(Arrays.asList(first, second));
+
+        List<?> options = service.getShardingOptions();
+
+        assertEquals(2, options.size());
+        verify(shardingDao).selectShardingOptions();
+        verify(shardingDao, never()).selectAllWithPage(anyInt(), anyInt(), any(), any());
+    }
+
+    private DuplicateKeyException activeDedupConflict() {
+        return new DuplicateKeyException("duplicate active task",
+                new SQLException("Duplicate entry 'orders:business-1' for key 'uk_retry_task_active_dedup'",
+                        "23000", 1062));
+    }
+
+    private RetryTaskDO task(int status, int retryNum) {
+        RetryTaskDO task = new RetryTaskDO();
+        task.setId(1L);
+        task.setTaskCode("orders");
+        task.setUniqueKey("business-1");
+        task.setStatus(status);
+        task.setRetryNum(retryNum);
+        task.setOriginRetryNum(retryNum);
+        return task;
+    }
+
+    private TaskUpdateRequest request(int status, int retryNum) {
+        TaskUpdateRequest request = new TaskUpdateRequest();
+        request.setId(1L);
+        request.setStatus(status);
+        request.setRetryNum(retryNum);
+        return request;
+    }
+
+    private TaskCreateRequest createRequest() {
+        TaskCreateRequest request = new TaskCreateRequest();
+        request.setTaskCode("orders");
+        request.setTaskDesc("order retry");
+        request.setUniqueKey(" business-1 ");
+        request.setRetryNum(2);
+        request.setDelaySecond(1);
+        request.setIntervalSecond(10);
+        request.setNextPlanTimeStrategy(1);
+        request.setShardingKey(1L);
+        request.setParam("{}");
+        return request;
+    }
+}

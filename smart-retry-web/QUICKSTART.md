@@ -19,15 +19,13 @@ mysql -u root -p smart_retry < doc/smart_retry_mysql.sql
 
 ## 步骤2: 配置数据库连接（1分钟）
 
-编辑文件：`smart-retry-web/src/main/resources/application.yml`
+启动前通过环境变量配置数据库连接，至少设置 `SMART_RETRY_WEB_DATASOURCE_PASSWORD`：
 
-```yaml
-spring:
-  datasource:
-    url: jdbc:mysql://localhost:3306/smart_retry?useUnicode=true&characterEncoding=utf8
-    username: root        # 修改为你的用户名
-    password: your_password  # 修改为你的密码
+```bash
+export SMART_RETRY_WEB_DATASOURCE_PASSWORD='<数据库密码>'
 ```
+
+使用其他数据库或账号时，同时设置 `SMART_RETRY_WEB_DATASOURCE_URL` 和 `SMART_RETRY_WEB_DATASOURCE_USERNAME`。不要将真实密码写入 `application.yml`。
 
 ## 步骤3: 启动应用（2分钟）
 
@@ -50,12 +48,12 @@ start.bat
 ```bash
 cd smart-retry-web
 mvn clean package -DskipTests
-java -jar target/smart-retry-web-1.0.1.jar
+java -jar target/smart-retry-web-1.0.3.jar
 ```
 
 ## 步骤4: 访问系统
 
-浏览器打开：**http://localhost:8080**
+浏览器打开：**http://localhost:8076**
 
 你将看到：
 - 📊 左侧菜单：整体分布、实例管理、任务管理
@@ -89,7 +87,7 @@ java -jar target/smart-retry-web-1.0.1.jar
 
 ## 常见问题
 
-### ❌ 端口8080被占用
+### ❌ 端口8076被占用
 
 **解决方案**: 修改 `application.yml`
 ```yaml
@@ -147,8 +145,8 @@ set PATH=%JAVA_HOME%\bin;%PATH%
 ✅ **开发模式**: 前端热更新开发
 ```bash
 cd smart-retry-web/src/main/resources/smart-retry-ui
-npm install
-npm run dev
+pnpm install --frozen-lockfile
+pnpm dev
 # 访问 http://localhost:3000
 ```
 
@@ -161,7 +159,7 @@ npm run dev
 mvn clean package -DskipTests
 
 # 运行
-java -jar target/smart-retry-web-1.0.1.jar
+java -jar target/smart-retry-web-1.0.3.jar
 ```
 
 ✅ **阅读文档**: 

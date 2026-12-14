@@ -6,7 +6,7 @@
     <parent>
         <groupId>com.smart.retry</groupId>
         <artifactId>smart-retry</artifactId>
-        <version>${smart.retry.version}</version>
+        <version>1.0.3</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
@@ -79,9 +79,54 @@
         <dependency>
             <groupId>com.smart.retry</groupId>
             <artifactId>smart-retry-mybatis-start</artifactId>
-            <version>1.0.0</version>
+            <version>${project.version}</version>
         </dependency>
 
     </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <excludes>
+                        <exclude>**/AbstractTest.java</exclude>
+                        <exclude>**/NotifyTest.java</exclude>
+                        <exclude>**/*IT.java</exclude>
+                        <exclude>**/ComprehensiveIntegrationTest.java</exclude>
+                        <exclude>**/DelayQueueIntegrationTest.java</exclude>
+                        <exclude>**/DelayQueueSchedulingTest.java</exclude>
+                        <exclude>**/InvokeTaskTest.java</exclude>
+                        <exclude>**/MybatisTest.java</exclude>
+                    </excludes>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+
+    <profiles>
+        <profile>
+            <id>mysql-integration</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <configuration>
+                            <includes>
+                                <include>**/*Test.java</include>
+                                <include>**/*IT.java</include>
+                            </includes>
+                            <excludes combine.self="override">
+                                <exclude>**/AbstractTest.java</exclude>
+                                <exclude>**/NotifyTest.java</exclude>
+                            </excludes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 
 </project>

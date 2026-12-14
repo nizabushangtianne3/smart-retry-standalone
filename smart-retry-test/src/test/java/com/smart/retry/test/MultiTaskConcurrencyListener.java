@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 统计 {@code consume} 实际执行次数，用于验证：
  * <ul>
  *     <li>多线程并发执行多个不同任务时，每个任务恰好执行一次（无丢失、无重复）；</li>
- *     <li>多线程并发触发同一任务时，DB 乐观锁 CAS + 内存去重兜底，业务至多执行一次。</li>
+ *     <li>多线程并发触发同一任务时，DB 乐观锁 CAS + 内存去重兜底，同一时刻仅一个有效认领。</li>
  * </ul>
  *
  * @Author xiaoqiang

@@ -87,7 +87,7 @@ public class DashboardService {
         }
         dashboard.setTaskBacklogByType(backlogMap);
         
-        // 6. 死信任务趋势
+        // 6. 当前终态死信按最后状态更新时间近似分桶，不代表真实失败事件时间。
         List<Map<String, Object>> deadLetterData = retryTaskDao.getDeadLetterTrend(24);
         List<DeadLetterTrendVO> trendList = new ArrayList<>();
         SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");

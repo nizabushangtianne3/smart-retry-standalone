@@ -17,6 +17,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
+import java.sql.SQLException;
+import java.util.Locale;
 
 /**
  * 任务管理服务
@@ -42,7 +44,9 @@ public class TaskService {
         query.setLimit(request.getPageSize());
         query.setId(request.getId());
         query.setTaskCode(request.getTaskCode());
+        query.setTaskDesc(request.getTaskDesc());
         query.setStatus(request.getStatus());
+        query.setCreator(request.getCreator());
         query.setShardingKeyList(request.getShardingKey() != null ? 
                 Collections.singletonList(request.getShardingKey()) : null);
         query.setMinGmtCreate(request.getGmtCreateStart());
@@ -60,13 +64,13 @@ public class TaskService {
         
         // 批量查询分片信息，避免 N+1 查询
         Map<Long, RetryShardingDO> shardingMap = new HashMap<>();
-        for (RetryTaskDO taskDO : doList) {
-            long shardingKey = taskDO.getShardingKey();
-            if (!shardingMap.containsKey(shardingKey)) {
-                RetryShardingDO sharding = retryShardingDao.selectById(shardingKey);
-                if (sharding != null) {
-                    shardingMap.put(shardingKey, sharding);
-                }
+        List<Long> shardingKeys = doList.stream()
+                .map(RetryTaskDO::getShardingKey)
+                .distinct()
+                .toList();
+        if (!shardingKeys.isEmpty()) {
+            for (RetryShardingDO sharding : retryShardingDao.selectByIds(shardingKeys)) {
+                shardingMap.put(sharding.getId(), sharding);
             }
         }
         
@@ -95,12 +99,18 @@ public class TaskService {
      */
     @Transactional(rollbackFor = Exception.class)
     public Long createTask(TaskCreateRequest request) {
+        validateCreateRequest(request);
+        validateSharding(request.getShardingKey());
         // 校验JSON格式
         validateJson(request.getParam());
         
         // 创建任务对象
         RetryTaskDO taskDO = new RetryTaskDO();
         taskDO.setTaskCode(request.getTaskCode());
+        if (request.getUniqueKey() != null) {
+            String uniqueKey = request.getUniqueKey().trim();
+            taskDO.setUniqueKey(uniqueKey.isEmpty() ? null : uniqueKey);
+        }
         taskDO.setTaskDesc(request.getTaskDesc());
         taskDO.setRetryNum(request.getRetryNum());
         taskDO.setOriginRetryNum(request.getRetryNum()); // 默认和retryNum一样
@@ -118,7 +128,15 @@ public class TaskService {
         taskDO.setNextPlanTime(calendar.getTime());
         
         // 插入数据库
-        retryTaskDao.insert(taskDO);
+        try {
+            retryTaskDao.insert(taskDO);
+        } catch (RuntimeException exception) {
+            throw translateActiveDedupConflict(exception);
+        }
+        if (taskDO.getId() == null) {
+            validateSharding(request.getShardingKey());
+            throw new BusinessException(409, "执行实例已失效，请重新选择");
+        }
         
         log.info("[TaskService#createTask]创建任务成功，id: {}, taskCode: {}", taskDO.getId(), taskDO.getTaskCode());
         return taskDO.getId();
@@ -132,12 +150,14 @@ public class TaskService {
         // 查询当前任务
         RetryTaskDO taskDO = retryTaskDao.selectById(request.getId());
         if (taskDO == null) {
-            throw new RuntimeException("任务不存在");
+            throw new BusinessException(404, "任务不存在");
         }
+        int expectedStatus = taskDO.getStatus();
+        int expectedRetryNum = taskDO.getRetryNum();
         
         // 检查任务状态，执行中的任务不能编辑
         if (RetryTaskStatus.RUNNING.getCode().equals(taskDO.getStatus())) {
-            throw new RuntimeException("执行中的任务无法编辑");
+            throw new BusinessException(409, "执行中的任务无法编辑");
         }
         
         // 只允许编辑 nextPlanTime, retryNum, param, status
@@ -146,6 +166,18 @@ public class TaskService {
         }
         
         if (request.getRetryNum() != null) {
+            if (request.getRetryNum() < 0 || request.getRetryNum() > 100) {
+                throw new BusinessException(400, "重试次数必须在0到100之间");
+            }
+            Integer originRetryNum = taskDO.getOriginRetryNum();
+            int consumedAttempts = originRetryNum == null
+                    ? 0
+                    : Math.max(0, originRetryNum - taskDO.getRetryNum());
+            long adjustedOriginRetryNum = (long) consumedAttempts + request.getRetryNum();
+            if (adjustedOriginRetryNum > Integer.MAX_VALUE) {
+                throw new BusinessException(400, "重试次数调整后超出支持范围");
+            }
+            taskDO.setOriginRetryNum((int) adjustedOriginRetryNum);
             taskDO.setRetryNum(request.getRetryNum());
         }
         
@@ -162,27 +194,43 @@ public class TaskService {
             
             // 执行中状态不能被设置
             if (RetryTaskStatus.RUNNING.getCode().equals(newStatus)) {
-                throw new RuntimeException("不能将任务状态设置为执行中");
+                throw new BusinessException(400, "不能将任务状态设置为执行中");
+            }
+            if (!RetryTaskStatus.WAITING.getCode().equals(newStatus)
+                    && !RetryTaskStatus.SUCCESS.getCode().equals(newStatus)
+                    && !RetryTaskStatus.FAIL.getCode().equals(newStatus)) {
+                throw new BusinessException(400, "不支持的任务状态: " + newStatus);
             }
             
             // 只有失败或成功的任务可以重置为待执行
             if (RetryTaskStatus.WAITING.getCode().equals(newStatus)) {
-                if (!RetryTaskStatus.FAIL.getCode().equals(currentStatus) 
-                    && !RetryTaskStatus.SUCCESS.getCode().equals(currentStatus)) {
-                    throw new RuntimeException("只有失败或成功的任务才能重置为待执行");
+                if (!RetryTaskStatus.WAITING.getCode().equals(currentStatus)) {
+                    if (!RetryTaskStatus.FAIL.getCode().equals(currentStatus)
+                        && !RetryTaskStatus.SUCCESS.getCode().equals(currentStatus)) {
+                        throw new BusinessException(409, "只有失败或成功的任务才能重置为待执行");
+                    }
+                    if (taskDO.getRetryNum() <= 0) {
+                        throw new BusinessException(400, "重置为待执行的任务必须仍有剩余重试次数");
+                    }
                 }
             }
             
             taskDO.setStatus(newStatus);
         }
-        
-        // 再次检查任务状态（防止并发问题）
-        RetryTaskDO currentTask = retryTaskDao.selectById(request.getId());
-        if (RetryTaskStatus.RUNNING.getCode().equals(currentTask.getStatus())) {
-            throw new RuntimeException("任务正在执行中，无法保存");
+
+        if (RetryTaskStatus.WAITING.getCode().equals(taskDO.getStatus()) && taskDO.getRetryNum() <= 0) {
+            throw new BusinessException(400, "待执行任务必须保留至少一次重试次数");
         }
         
-        retryTaskDao.update(taskDO);
+        int updated;
+        try {
+            updated = retryTaskDao.updateIfUnchanged(taskDO, expectedStatus, expectedRetryNum);
+        } catch (RuntimeException exception) {
+            throw translateActiveDedupConflict(exception);
+        }
+        if (updated == 0) {
+            throw new BusinessException(409, "任务正在执行中、已删除或状态已变化，无法保存");
+        }
         log.info("[TaskService#updateTask]更新任务成功，id: {}", request.getId());
     }
     
@@ -193,15 +241,18 @@ public class TaskService {
     public void deleteTask(Long id) {
         RetryTaskDO taskDO = retryTaskDao.selectById(id);
         if (taskDO == null) {
-            throw new RuntimeException("任务不存在");
+            throw new BusinessException(404, "任务不存在");
         }
         
         // 执行中的任务不能删除
         if (RetryTaskStatus.RUNNING.getCode().equals(taskDO.getStatus())) {
-            throw new RuntimeException("执行中的任务无法删除");
+            throw new BusinessException(409, "执行中的任务无法删除");
         }
         
-        retryTaskDao.deleteById(id);
+        int deleted = retryTaskDao.deleteById(id);
+        if (deleted == 0) {
+            throw new BusinessException(409, "任务正在执行中或已被删除，无法删除");
+        }
         log.info("[TaskService#deleteTask]删除任务成功，id: {}", id);
     }
     
@@ -213,16 +264,22 @@ public class TaskService {
         if (ids == null || ids.isEmpty()) {
             return;
         }
+        if (ids.stream().anyMatch(Objects::isNull) || new HashSet<>(ids).size() != ids.size()) {
+            throw new BusinessException(400, "任务ID不能为空或重复");
+        }
         
         // 检查是否有执行中的任务
         for (Long id : ids) {
             RetryTaskDO taskDO = retryTaskDao.selectById(id);
             if (taskDO != null && RetryTaskStatus.RUNNING.getCode().equals(taskDO.getStatus())) {
-                throw new RuntimeException("任务ID " + id + " 正在执行中，无法删除");
+                throw new BusinessException(409, "任务ID " + id + " 正在执行中，无法删除");
             }
         }
         
-        retryTaskDao.batchDeleteByIds(ids);
+        int deleted = retryTaskDao.batchDeleteByIds(ids);
+        if (deleted != ids.size()) {
+            throw new BusinessException(409, "部分任务正在执行中或已被删除，批量删除已回滚");
+        }
         log.info("[TaskService#batchDeleteTasks]批量删除任务成功，数量: {}", ids.size());
     }
     
@@ -230,38 +287,14 @@ public class TaskService {
      * 获取分片选择列表
      */
     public List<ShardingOptionVO> getShardingOptions() {
-        // 查询所有分片
-        List<RetryShardingDO> shardingList = retryShardingDao.selectAllWithPage(0, 1000, null, null);
-        
-        // 按instanceId分组，每个instanceId取id最小的shardingKey
-        Map<String, RetryShardingDO> instanceMap = new HashMap<>();
-        for (RetryShardingDO sharding : shardingList) {
-            String instanceId = sharding.getInstanceId();
-            if (instanceId != null && !instanceId.isEmpty()) {
-                if (!instanceMap.containsKey(instanceId)) {
-                    instanceMap.put(instanceId, sharding);
-                } else {
-                    // 比较id，保留较小的
-                    if (sharding.getId() < instanceMap.get(instanceId).getId()) {
-                        instanceMap.put(instanceId, sharding);
-                    }
-                }
-            }
-        }
-        
-        // 转换为VO
         List<ShardingOptionVO> options = new ArrayList<>();
-        for (Map.Entry<String, RetryShardingDO> entry : instanceMap.entrySet()) {
+        for (RetryShardingDO sharding : retryShardingDao.selectShardingOptions()) {
             ShardingOptionVO vo = new ShardingOptionVO();
-            vo.setInstanceId(entry.getKey());
-            vo.setShardingKey(entry.getValue().getId()); // 使用分片的id作为shardingKey
-            vo.setDisplayText(entry.getKey());
+            vo.setInstanceId(sharding.getInstanceId());
+            vo.setShardingKey(sharding.getId());
+            vo.setDisplayText(sharding.getInstanceId());
             options.add(vo);
         }
-        
-        // 按id排序
-        options.sort(Comparator.comparing(ShardingOptionVO::getShardingKey));
-        
         return options;
     }
     
@@ -269,10 +302,61 @@ public class TaskService {
      * 校验JSON格式
      */
     private void validateJson(String json) {
+        if (json == null) {
+            throw new BusinessException(400, "参数不能为空");
+        }
         try {
             JsonParser.parseString(json);
         } catch (Exception e) {
             throw new BusinessException(400, "参数不是有效的JSON格式: " + e.getMessage());
         }
+    }
+
+    private void validateCreateRequest(TaskCreateRequest request) {
+        if (request.getRetryNum() == null || request.getRetryNum() < 1 || request.getRetryNum() > 100) {
+            throw new BusinessException(400, "重试次数必须在1到100之间");
+        }
+        if (request.getDelaySecond() == null || request.getDelaySecond() <= 0) {
+            throw new BusinessException(400, "延迟时间必须大于0");
+        }
+        if (request.getIntervalSecond() == null || request.getIntervalSecond() <= 0) {
+            throw new BusinessException(400, "执行间隔必须大于0");
+        }
+        if (request.getNextPlanTimeStrategy() == null
+                || request.getNextPlanTimeStrategy() < 1
+                || request.getNextPlanTimeStrategy() > 4) {
+            throw new BusinessException(400, "不支持的执行策略");
+        }
+    }
+
+    private void validateSharding(long shardingKey) {
+        RetryShardingDO sharding = retryShardingDao.selectById(shardingKey);
+        if (sharding == null || sharding.getInstanceId() == null || sharding.getInstanceId().isBlank()) {
+            throw new BusinessException(409, "执行实例不存在或已失效，请重新选择");
+        }
+    }
+
+    private RuntimeException translateActiveDedupConflict(RuntimeException exception) {
+        if (isActiveDedupViolation(exception)) {
+            return new BusinessException(409, "相同任务编码和唯一Key的活动任务已存在", exception);
+        }
+        return exception;
+    }
+
+    private boolean isActiveDedupViolation(Throwable exception) {
+        Throwable current = exception;
+        while (current != null) {
+            if (current instanceof SQLException sqlException) {
+                String message = sqlException.getMessage();
+                boolean activeDedupViolation = message != null
+                        && (message.toLowerCase(Locale.ROOT).contains("uk_retry_task_active_dedup")
+                        || message.toLowerCase(Locale.ROOT).contains("active_dedup_key"));
+                if (activeDedupViolation && sqlException.getErrorCode() == 1062) {
+                    return true;
+                }
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 }

@@ -34,7 +34,7 @@ public class RetrySnapshot {
             preTail.setNext(null);
             //preTail.setTail(true);
         }
-        if (methodChainModel.isHeader()) {
+        if (methodChainModel != null && methodChainModel.isHeader()) {
             METHOD_CHAIN_THREAD_LOCAL.remove();
         }
     }

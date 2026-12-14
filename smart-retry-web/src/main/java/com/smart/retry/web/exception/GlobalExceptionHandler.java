@@ -4,6 +4,7 @@ import com.smart.retry.web.dto.Result;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -27,9 +28,15 @@ public class GlobalExceptionHandler {
      * 处理业务异常
      */
     @ExceptionHandler(BusinessException.class)
-    public Result<Void> handleBusinessException(BusinessException e) {
+    public ResponseEntity<Result<Void>> handleBusinessException(BusinessException e) {
         log.warn("[GlobalExceptionHandler#handleBusinessException]业务异常: {}", e.getMessage());
-        return Result.error(e.getCode(), e.getMessage());
+        Integer responseCode = e.getCode() == null ? 500 : e.getCode();
+        HttpStatus status = HttpStatus.resolve(responseCode);
+        if (status == null || !status.is4xxClientError()) {
+            responseCode = 500;
+            status = HttpStatus.INTERNAL_SERVER_ERROR;
+        }
+        return ResponseEntity.status(status).body(Result.error(responseCode, e.getMessage()));
     }
     
     /**
@@ -88,7 +95,7 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public Result<Void> handleRuntimeException(RuntimeException e) {
         log.error("[GlobalExceptionHandler#handleRuntimeException]运行时异常", e);
-        return Result.error("系统内部错误: " + e.getMessage());
+        return Result.error("系统内部错误");
     }
     
     /**

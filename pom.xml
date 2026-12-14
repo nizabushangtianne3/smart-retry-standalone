@@ -6,7 +6,7 @@
 
     <groupId>com.smart.retry</groupId>
     <artifactId>smart-retry</artifactId>
-    <version>${smart.retry.version}</version>
+    <version>1.0.3</version>
     <packaging>pom</packaging>
     <modules>
         <module>smart-retry-common</module>
@@ -20,7 +20,7 @@
     </modules>
 
     <properties>
-        <smart.retry.version>1.0.2</smart.retry.version>
+        <smart.retry.version>1.0.3</smart.retry.version>
         <maven.compiler.target>17</maven.compiler.target>
         <maven.compiler.source>17</maven.compiler.source>
         <java.version>17</java.version>
@@ -129,13 +129,6 @@
             </dependency>
 
             <dependency>
-                <groupId>com.caucho</groupId>
-                <artifactId>hessian</artifactId>
-                <version>4.0.60</version>
-                <scope>provided</scope>
-            </dependency>
-
-            <dependency>
                 <groupId>org.apache.commons</groupId>
                 <artifactId>commons-lang3</artifactId>
                 <version>3.11</version>
@@ -214,7 +207,7 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
-                <version>3.0.0-M5</version>
+                <version>3.2.5</version>
             </plugin>
         </plugins>
     </build>

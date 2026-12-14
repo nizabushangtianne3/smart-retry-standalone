@@ -4,24 +4,23 @@ import com.smart.retry.common.RetryConfiguration;
 import com.smart.retry.common.RetryTaskOperator;
 import com.smart.retry.common.constant.RetryTaskStatus;
 import com.smart.retry.common.exception.RetryException;
+import com.smart.retry.common.exception.RetryTaskPersistenceException;
 import com.smart.retry.common.model.RetryTask;
 import com.smart.retry.common.model.RetryTaskBuilder;
 import com.smart.retry.common.model.TaskExecutionResult;
-import com.smart.retry.common.serializer.SmartSerializer;
 import com.smart.retry.common.utils.GsonTool;
 import com.smart.retry.common.utils.IpUtils;
-import com.smart.retry.core.cache.RetryCache;
 import com.smart.retry.core.config.SmartExecutorConfigure;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.BeanUtils;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import java.lang.reflect.Method;
-
 import static org.springframework.transaction.annotation.Propagation.REQUIRED;
+import static org.springframework.transaction.annotation.Propagation.REQUIRES_NEW;
 
 /**
  * @Author xiaoqiang
@@ -63,20 +62,25 @@ public class SimpleRetryTaskOperator<T> implements RetryTaskOperator<T> {
         retryTask.setUniqueKey(retryConfiguration.getIdentifier().identify(retryTask.getTaskCode(), retryTask.getParameters()));
 
         long taskId = retryConfiguration.getRetryTaskAcess().saveRetryTask(retryTask);
+        if (taskId <= 0) {
+            throw new RetryException("retry task was not persisted, invalid taskId: " + taskId);
+        }
 
         retryTask.setId(taskId);
         // 将任务加入 DelayQueue 精准调度（窗口内才入队）。
         // 关键：内存入队延迟到事务提交后（enqueueAfterCommit）。
         // 若在事务内直接入队，调用方事务回滚时会产生幽灵任务与脏去重 key，
         // 且 RetryTaskCache 预标记的 key 无事务回调释放，会拦截后续同 uniqueKey 的入队。
-        SimpleContainer.enqueueAfterCommit(retryTask);
+        if (SimpleContainer.canSchedulePersistedTask(retryTask)) {
+            SimpleContainer.enqueueAfterCommit(retryTask);
+        }
 
         return taskId;
     }
 
     @Override
+    @Transactional(noRollbackFor = RetryTaskPersistenceException.class, propagation = REQUIRES_NEW)
     public TaskExecutionResult invokeTaskOnceSync(long taskId) {
-        warnIfInTransaction("invokeTaskOnceSync");
         RetryTask retryTask = getTriggerableTask(taskId);
         if (retryTask == null) return null;
         return SimpleContainer.invokeTaskOnceSync(retryTask, retryConfiguration);
@@ -84,9 +88,18 @@ public class SimpleRetryTaskOperator<T> implements RetryTaskOperator<T> {
 
     @Override
     public void invokeTaskAsync(long taskId) {
-        warnIfInTransaction("invokeTaskAsync");
         RetryTask retryTask = getTriggerableTask(taskId);
         if (retryTask == null) return;
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    SimpleContainer.invokeTaskAsync(retryTask, retryConfiguration, smartExecutorConfigure);
+                }
+            });
+            return;
+        }
         SimpleContainer.invokeTaskAsync(retryTask, retryConfiguration, smartExecutorConfigure);
     }
 
@@ -123,17 +136,6 @@ public class SimpleRetryTaskOperator<T> implements RetryTaskOperator<T> {
             retryTask.setStatus(RetryTaskStatus.WAITING.getCode());
         }
         return retryTask;
-    }
-
-    /**
-     * 如果在活跃事务中调用，打印警告日志。
-     * invokeTask 内部的 DB 操作会参与外层事务，事务回滚会导致状态不一致。
-     */
-    private void warnIfInTransaction(String methodName) {
-        if (TransactionSynchronizationManager.isActualTransactionActive()) {
-            LOGGER.warn("[SimpleRetryTaskOperator#{}] 在活跃事务中调用，任务状态更新将参与外层事务。"
-                    + "建议在事务提交后调用。", methodName);
-        }
     }
 
     private void checkRetryCondition(RetryTask task) {

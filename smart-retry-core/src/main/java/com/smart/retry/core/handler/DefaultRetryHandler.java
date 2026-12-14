@@ -8,11 +8,11 @@ import com.smart.retry.common.model.MethodChain;
 import com.smart.retry.common.model.RetryAttemptContext;
 import com.smart.retry.common.retry.IRetryer;
 import com.smart.retry.core.DefaultRetryCondition;
+import com.smart.retry.core.RetryMethodResolver;
 import com.smart.retry.core.RetrySnapshot;
 import com.smart.retry.core.retry.RemoteRetryer;
 import org.aopalliance.intercept.MethodInvocation;
 import org.springframework.aop.ProxyMethodInvocation;
-import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.lang.reflect.Method;
@@ -31,6 +31,8 @@ public class DefaultRetryHandler implements RetryHandler {
 
     private RetryOnMethod retryable;
 
+    private Method method;
+
     public DefaultRetryHandler(RetryConfiguration retryConfiguration, MethodInvocation methodInvocation) {
         this.retryConfiguration = retryConfiguration;
         this.methodInvocation = methodInvocation;
@@ -38,8 +40,8 @@ public class DefaultRetryHandler implements RetryHandler {
 
     @Override
     public Object retryHandler() throws Throwable {
-        Method method = methodInvocation.getMethod();
-        RetryOnMethod retryable = AnnotatedElementUtils.findMergedAnnotation(method, RetryOnMethod.class);
+        this.method = RetryMethodResolver.mostSpecificMethod(methodInvocation);
+        RetryOnMethod retryable = RetryMethodResolver.findRetryOnMethod(method);
         //1、如果没有重注解，则直接执行方法
         if (retryable == null) {
             return methodInvocation.proceed();
@@ -51,7 +53,7 @@ public class DefaultRetryHandler implements RetryHandler {
 
     private Object retry() throws Throwable {
         MethodChain methodChainModel = new MethodChain();
-        methodChainModel.setMethod(methodInvocation.getMethod());
+        methodChainModel.setMethod(method);
 
         RetryAttemptContext retryAttemptContext = initRetryAttemptContext();
         retryAttemptContext.setCurrentMethodChain(methodChainModel);
@@ -103,7 +105,7 @@ public class DefaultRetryHandler implements RetryHandler {
      */
     private RetryAttemptContext initRetryAttemptContext() {
         RetryAttemptContext retryAttemptContext = new RetryAttemptContext();
-        retryAttemptContext.setMethod(methodInvocation.getMethod());
+        retryAttemptContext.setMethod(method);
         //retryAttemptContext.setRetryOccurType(retryable.retryOccurType());
         retryAttemptContext.setExcludes(retryable.exclude());
         retryAttemptContext.setIncludes(retryable.include());

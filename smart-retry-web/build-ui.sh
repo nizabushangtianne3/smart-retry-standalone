@@ -37,20 +37,20 @@ echo "Node.js 版本:"
 node -v
 echo ""
 
-# 检查 npm 是否安装
-if ! command -v npm &> /dev/null; then
-    echo "错误: 未检测到 npm"
+# 检查 pnpm 是否安装
+if ! command -v pnpm &> /dev/null; then
+    echo "错误: 未检测到 pnpm，请先安装 pnpm 11.25.0"
     exit 1
 fi
 
-echo "npm 版本:"
-npm -v
+echo "pnpm 版本:"
+pnpm -v
 echo ""
 
 # 检查 node_modules 是否存在，不存在则安装依赖
 if [ ! -d "node_modules" ]; then
     echo "正在安装依赖..."
-    npm install
+    pnpm install --frozen-lockfile
     if [ $? -ne 0 ]; then
         echo "错误: 依赖安装失败"
         exit 1
@@ -73,7 +73,7 @@ fi
 # 执行打包
 echo "开始打包前端项目..."
 echo ""
-npm run build
+pnpm build
 
 if [ $? -ne 0 ]; then
     echo ""
@@ -102,6 +102,6 @@ if [ -d "$STATIC_DIR" ]; then
 fi
 
 echo "下一步操作:"
-echo "1. 启动后端服务: ./run.sh"
-echo "2. 访问地址: http://localhost:8080"
+echo "1. 启动后端服务: ./start.sh"
+echo "2. 访问地址: http://localhost:8076"
 echo ""
