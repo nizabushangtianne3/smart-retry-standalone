@@ -20,20 +20,20 @@ spring:
     username: ${SMART_RETRY_WEB_DATASOURCE_USERNAME:root}
     password: ${SMART_RETRY_WEB_DATASOURCE_PASSWORD:}
     
-    # PostgreSQL配置示例
-    # driver-class-name: org.postgresql.Driver
-    # url: jdbc:postgresql://localhost:5432/smart_retry
-    # username: postgres
-    # password: postgres
-    
-    # Oracle配置示例
-    # driver-class-name: oracle.jdbc.OracleDriver
-    # url: jdbc:oracle:thin:@localhost:1521:orcl
-    # username: smart_retry
-    # password: smart_retry
+    # smart-retry-web 的 SQL 只提供 MySQL 方言（见 mapper/mysql）。虽然 pom 同时
+    # 引入了 postgresql 与 ojdbc11 驱动，但 web 侧没有方言选择机制，也没有
+    # mapper/postgresql 与 mapper/oracle，切换数据源后下列语句会直接因方言报错：
+    # selectByQuery 的 LIMIT/OFFSET、getDeadLetterTrend 的 DATE_FORMAT/DATE_SUB、
+    # getTaskProcessRate 的 DATE_SUB。
+    # 三库支持由 smart-retry-extensions/smart-retry-mybatis 提供（mysql/postgresql/oracle
+    # 三份 mapper + smart-mybatis-config-*.xml），需要 PG/Oracle 应从该层接入。
+    # 以下仅为驱动依赖已就绪的说明，不是可直接切换的配置：
+    # PostgreSQL driver: org.postgresql.Driver
+    # Oracle driver: oracle.jdbc.OracleDriver
 
 # MyBatis配置
 mybatis:
+  # 方言维度：mysql-only。PG/Oracle 请走 smart-retry-extensions 的三方言 mapper。
   mapper-locations: classpath*:mapper/mysql/*.xml
   type-aliases-package: com.smart.retry.web.entity
   configuration:
