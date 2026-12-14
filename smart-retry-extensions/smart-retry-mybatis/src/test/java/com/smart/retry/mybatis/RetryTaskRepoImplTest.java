@@ -12,6 +12,8 @@ import com.smart.retry.mybatis.repo.impl.RetryTaskRepoImpl;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.sql.SQLException;
 import java.util.Collections;
@@ -261,6 +263,36 @@ class RetryTaskRepoImplTest {
     void saveRetryTask_whenPrimaryKeyUniqueConstraintFails_preservesOriginalException() {
         RuntimeException databaseException = new RuntimeException("insert failed",
                 new SQLException("duplicate entry '1' for key 'PRIMARY'", "23000", 1062));
+        AtomicInteger queryCount = new AtomicInteger();
+        RetryTaskDao dao = new StubRetryTaskDao(Collections.emptyList(), new AtomicInteger()) {
+            @Override
+            public List<RetryTaskDO> selectByQuery(RetryTaskQuery query) {
+                queryCount.incrementAndGet();
+                return super.selectByQuery(query);
+            }
+
+            @Override
+            public long insert(RetryTaskDO retryTaskDO) {
+                throw databaseException;
+            }
+        };
+
+        assertSame(databaseException, assertThrows(RuntimeException.class,
+                () -> new RetryTaskRepoImpl(dao).saveRetryTask(task(null))));
+        assertEquals(1, queryCount.get(), "主键等其他唯一约束不得误报为活动任务重复");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"mysql", "postgresql", "oracle"})
+    void saveRetryTask_mapsEveryDialectActiveDedupConflictToDomainException(String database) {
+        // isUniqueConstraintViolation 同时看 SQLState 与 errorCode：PG 走 SQLSTATE 23505，
+        // MySQL 走 errorCode 1062，Oracle ORA-00001 走 errorCode 1。三者都必须识别成
+        // DuplicateActiveRetryTaskException，否则活动键冲突会退化为裸 RuntimeException。
+        String sqlState = "mysql".equals(database) ? "23000" : "postgresql".equals(database) ? "23505" : "23000";
+        int errorCode = "mysql".equals(database) ? 1062 : "postgresql".equals(database) ? 0 : 1;
+        RuntimeException databaseException = new RuntimeException("insert failed",
+                new SQLException("duplicate active_dedup_key violates uk_retry_task_active_dedup",
+                        sqlState, errorCode));
         RetryTaskDao dao = new StubRetryTaskDao(Collections.emptyList(), new AtomicInteger()) {
             @Override
             public long insert(RetryTaskDO retryTaskDO) {
@@ -268,10 +300,28 @@ class RetryTaskRepoImplTest {
             }
         };
 
-        RuntimeException failure = assertThrows(RuntimeException.class,
+        DuplicateActiveRetryTaskException failure = assertThrows(DuplicateActiveRetryTaskException.class,
                 () -> new RetryTaskRepoImpl(dao).saveRetryTask(task(null)));
+        assertSame(databaseException, failure.getCause());
+    }
 
-        assertSame(databaseException, failure, "主键等其他唯一约束不得误报为活动任务重复");
+    @ParameterizedTest
+    @ValueSource(strings = {"mysql", "postgresql", "oracle"})
+    void saveRetryTask_doesNotMisclassifyPrimaryKeyConflictAsActiveDedup(String database) {
+        // 反向用例：同样的三库唯一约束码，但消息里没有活动键字样，必须原样抛出。
+        String sqlState = "mysql".equals(database) ? "23000" : "postgresql".equals(database) ? "23505" : "23000";
+        int errorCode = "mysql".equals(database) ? 1062 : "postgresql".equals(database) ? 0 : 1;
+        RuntimeException databaseException = new RuntimeException("insert failed",
+                new SQLException("duplicate entry '1' for key 'PRIMARY'", sqlState, errorCode));
+        RetryTaskDao dao = new StubRetryTaskDao(Collections.emptyList(), new AtomicInteger()) {
+            @Override
+            public long insert(RetryTaskDO retryTaskDO) {
+                throw databaseException;
+            }
+        };
+
+        assertSame(databaseException, assertThrows(RuntimeException.class,
+                () -> new RetryTaskRepoImpl(dao).saveRetryTask(task(null))));
     }
 
     private static RetryTaskDO task(Long id) {
