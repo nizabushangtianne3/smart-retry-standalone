@@ -602,8 +602,7 @@ public class TaskMapperConsistencyTest {
 
     private void recalculateActiveDedupKey(RetryTaskDO task) {
         task.setActiveDedupKey(ActiveDedupKeys.encode(ActiveDedupKeys.ofPersisted(
-                ActiveDedupKeys.truncateTaskCode(task.getTaskCode()),
-                ActiveDedupKeys.truncateUniqueKey(task.getUniqueKey()),
+                task.getTaskCode(), task.getUniqueKey(),
                 task.getStatus(), task.getRetryNum())));
     }
     private com.smart.retry.web.dto.task.TaskCreateRequest createRequest() {

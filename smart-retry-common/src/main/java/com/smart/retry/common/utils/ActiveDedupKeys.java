@@ -88,22 +88,4 @@ public final class ActiveDedupKeys {
         return of(taskCode, uniqueKey);
     }
 
-    /**
-     * 截断到数据库列可容纳的最大字符数，与 SQL 侧 LEFT(task_code, 128)/LEFT(unique_key, 64) 对齐。
-     */
-    public static String truncateTaskCode(String taskCode) {
-        return taskCode == null ? null : limit(taskCode, MAX_TASK_CODE_LENGTH);
-    }
-
-    public static String truncateUniqueKey(String uniqueKey) {
-        return uniqueKey == null ? null : limit(uniqueKey, MAX_UNIQUE_KEY_LENGTH);
-    }
-
-    private static String limit(String value, int maxCodePoints) {
-        if (codePointLength(value) <= maxCodePoints) {
-            return value;
-        }
-        int end = value.offsetByCodePoints(0, maxCodePoints);
-        return value.substring(0, end);
-    }
 }

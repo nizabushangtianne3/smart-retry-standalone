@@ -4,6 +4,7 @@ import com.smart.retry.common.RetryConfiguration;
 import com.smart.retry.common.RetryTaskAccess;
 import com.smart.retry.common.constant.RetryTaskStatus;
 import com.smart.retry.common.exception.DuplicateActiveRetryTaskException;
+import com.smart.retry.common.exception.RetryException;
 import com.smart.retry.common.identifier.Identifier;
 import com.smart.retry.common.model.RetryTask;
 import com.smart.retry.common.model.RetryTaskBuilder;
@@ -53,6 +54,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ActiveDedupTransactionTest {
@@ -301,6 +303,37 @@ class ActiveDedupTransactionTest {
         assertTrue(persisted.getNextPlanTime().getTime() >= originalNextPlanTime + 1000L,
                 "未注册处理器必须持久化退避后的计划时间");
         assertArrayEquals(encode(of("unregistered-handler-code", "unregistered-plan-key")), persisted.getActiveDedupKey());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"mysql", "postgresql", "oracle"})
+    void generalUpdate_rejectsBusinessKeysExceedingColumnLimits(String database) {
+        initializeDatabase(database);
+        long taskId = repository.saveRetryTask(task("general-update-limit-key", 2));
+
+        // taskCode 超过 128 码点：必须原样拒绝，不能用截断值算活动键。
+        RetryTaskDO tooLongCode = new RetryTaskDO();
+        tooLongCode.setId(taskId);
+        tooLongCode.setTaskCode("x".repeat(129));
+        tooLongCode.setStatus(RetryTaskStatus.SUCCESS.getCode());
+        tooLongCode.setRetryNum(0);
+        assertThrows(RetryException.class, () -> repository.updateRetryTask(tooLongCode));
+
+        // uniqueKey 超过 64 码点：同样拒绝。空白 uniqueKey 会被归一化为 null，不属超限。
+        RetryTaskDO tooLongKey = new RetryTaskDO();
+        tooLongKey.setId(taskId);
+        tooLongKey.setUniqueKey("k".repeat(65));
+        tooLongKey.setStatus(RetryTaskStatus.SUCCESS.getCode());
+        tooLongKey.setRetryNum(0);
+        assertThrows(RetryException.class, () -> repository.updateRetryTask(tooLongKey));
+
+        // 未提供业务键的普通更新必须仍然可用：字段沿用数据库快照。
+        RetryTaskDO statusOnly = new RetryTaskDO();
+        statusOnly.setId(taskId);
+        statusOnly.setStatus(RetryTaskStatus.SUCCESS.getCode());
+        statusOnly.setRetryNum(0);
+        assertEquals(1, repository.updateRetryTask(statusOnly));
+        assertNull(repository.getRetryTask(taskId).getActiveDedupKey());
     }
 
     @ParameterizedTest

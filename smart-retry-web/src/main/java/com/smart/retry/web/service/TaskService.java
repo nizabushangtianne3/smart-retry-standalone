@@ -139,8 +139,7 @@ public class TaskService {
             }
         }
         taskDO.setActiveDedupKey(ActiveDedupKeys.encode(ActiveDedupKeys.ofPersisted(
-                ActiveDedupKeys.truncateTaskCode(taskDO.getTaskCode()),
-                ActiveDedupKeys.truncateUniqueKey(taskDO.getUniqueKey()),
+                taskDO.getTaskCode(), taskDO.getUniqueKey(),
                 taskDO.getStatus(), taskDO.getRetryNum())));
         
         validateSharding(request.getShardingKey());
@@ -241,8 +240,7 @@ public class TaskService {
         }
         
         taskDO.setActiveDedupKey(ActiveDedupKeys.encode(ActiveDedupKeys.ofPersisted(
-                ActiveDedupKeys.truncateTaskCode(taskDO.getTaskCode()),
-                ActiveDedupKeys.truncateUniqueKey(taskDO.getUniqueKey()),
+                taskDO.getTaskCode(), taskDO.getUniqueKey(),
                 taskDO.getStatus(), taskDO.getRetryNum())));
         
         int updated;

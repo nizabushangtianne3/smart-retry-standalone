@@ -70,6 +70,27 @@ public class RetryTaskRepoImpl implements RetryTaskRepo {
         }
     }
 
+    /**
+     * 只校验本次显式提交的业务键，未提供的字段沿用数据库快照，不做判定。
+     *
+     * <p>与 {@link #validateBusinessKeys} 的区别：这里不能要求 taskCode 非空，
+     * 因为通用更新允许只改 status / retryNum 等字段而完全不提供业务键。
+     */
+    private void validateProvidedBusinessKeys(RetryTaskDO retryTask) {
+        if (retryTask.getTaskCode() != null
+                && ActiveDedupKeys.codePointLength(retryTask.getTaskCode())
+                > ActiveDedupKeys.MAX_TASK_CODE_LENGTH) {
+            throw new RetryException("taskCode must contain at most 128 characters");
+        }
+        if (retryTask.getUniqueKey() != null) {
+            String uniqueKey = ActiveDedupKeys.normalizeUniqueKey(retryTask.getUniqueKey());
+            if (uniqueKey != null
+                    && ActiveDedupKeys.codePointLength(uniqueKey) > ActiveDedupKeys.MAX_UNIQUE_KEY_LENGTH) {
+                throw new RetryException("uniqueKey must contain at most 64 characters");
+            }
+        }
+    }
+
     private RetryTaskDO findExistingActiveTask(String taskCode, String uniqueKey) {
         if (uniqueKey == null) {
             return null;
@@ -128,6 +149,10 @@ public class RetryTaskRepoImpl implements RetryTaskRepo {
     public int updateRetryTask(RetryTaskDO retryTask) {
 
         long taskId = retryTask.getId();
+        // 先校验本次显式提供的业务键：超限必须原样拒绝，不能用截断值参与活动键计算。
+        // 未提供的字段沿用 selectById 读出的数据库快照，三份 DDL 的 task_code VARCHAR(128)/
+        // VARCHAR2(128 CHAR)/VARCHAR(128) 与 unique_key 同为 64，与应用上限一致，快照不可能超限。
+        validateProvidedBusinessKeys(retryTask);
         RetryTaskDO oldTask = retryTaskDao.selectById(taskId);
         if (oldTask == null) {
             logger.warn("[RetryTaskRepoImpl-updateRetryTask]retryTask not exists, id:{}", taskId);
@@ -154,9 +179,9 @@ public class RetryTaskRepoImpl implements RetryTaskRepo {
         oldTask.setRetryNum(mergeValue(retryTask.getRetryNum(), oldTask.getRetryNum()));
         oldTask.setOriginRetryNum(mergeValue(retryTask.getOriginRetryNum(), oldTask.getOriginRetryNum()));
         // 活动键由合并后的业务键与状态重新推导，避免调用方传入陈旧键覆盖数据库快照。
+        // 已校验过显式提供的键，数据库快照键又不可能超过列长，因此不再做截断。
         oldTask.setActiveDedupKey(ActiveDedupKeys.encode(ActiveDedupKeys.ofPersisted(
-                ActiveDedupKeys.truncateTaskCode(oldTask.getTaskCode()),
-                ActiveDedupKeys.truncateUniqueKey(oldTask.getUniqueKey()),
+                oldTask.getTaskCode(), oldTask.getUniqueKey(),
                 oldTask.getStatus(), oldTask.getRetryNum())));
         oldTask.setNextPlanTimeStrategy(
                 mergeValue(retryTask.getNextPlanTimeStrategy(), oldTask.getNextPlanTimeStrategy()));
