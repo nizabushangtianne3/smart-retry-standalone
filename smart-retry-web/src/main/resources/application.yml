@@ -38,7 +38,10 @@ mybatis:
   type-aliases-package: com.smart.retry.web.entity
   configuration:
     map-underscore-to-camel-case: true
-    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+    # Slf4jImpl 让 SQL 日志走 logback（受 logging.level 控制、prod 自动关闭），
+    # 而非 StdOutImpl 直接 System.out 打印——后者绕开日志框架，
+    # 在任何 profile 下都会把带参数（含 uniqueKey/业务参数）的 SQL 打到 stdout。
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
 
 # 日志配置
 logging:
