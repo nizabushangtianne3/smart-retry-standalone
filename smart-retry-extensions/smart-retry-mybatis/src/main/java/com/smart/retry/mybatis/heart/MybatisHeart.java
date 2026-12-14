@@ -91,7 +91,7 @@ public class MybatisHeart implements RetryTaskHeart {
 
             int interval = smartExecutorConfigure.getHealth().getInterval();
 
-            while (SmartRetryExit.isExit() && !stopped.get()) {
+            while (SmartRetryExit.isRunning() && !stopped.get()) {
                 try {
                     TimeUnit.SECONDS.sleep(interval);
                     if (stopped.get()) {
@@ -118,7 +118,7 @@ public class MybatisHeart implements RetryTaskHeart {
 
             int timeout = smartExecutorConfigure.getHealth().getTimeout();
             int scanInterval = smartExecutorConfigure.getHealth().getScanInterval();
-            while (SmartRetryExit.isExit() && !stopped.get()) {
+            while (SmartRetryExit.isRunning() && !stopped.get()) {
                 try {
                     TimeUnit.SECONDS.sleep(scanInterval);
                     if (stopped.get()) {

@@ -2,12 +2,15 @@ package com.smart.retry.core;
 
 import com.smart.retry.common.RetryContainer;
 import com.smart.retry.common.RetryTaskHeart;
+
+import org.springframework.context.SmartLifecycle;
+
 /**
  * @Author xiaoqiang
  * @Version HeartbeatContainer.java, v 0.1 2025年02月16日 10:50 xiaoqiang
  * @Description: TODO
  */
-public class HeartbeatContainer implements RetryContainer {
+public class HeartbeatContainer implements RetryContainer, SmartLifecycle {
 
 
     private final RetryTaskHeart heart;
@@ -45,5 +48,22 @@ public class HeartbeatContainer implements RetryContainer {
         if (started) {
             heart.destroy();
         }
+    }
+
+    /**
+     * Spring 容器关闭时调用（SmartLifecycle）。
+     *
+     * <p>HeartbeatContainer 只实现自定义的 RetryLifecycle，Spring 的 context.close()
+     * 不会调用 destroy()，心跳与死分片清理线程只能等 JVM 退出的 shutdown hook 收拾。
+     * 实现 SmartLifecycle 后优雅关闭也能立即释放它们。
+     */
+    @Override
+    public void stop() {
+        destroy();
+    }
+
+    @Override
+    public boolean isRunning() {
+        return started && !destroyed;
     }
 }

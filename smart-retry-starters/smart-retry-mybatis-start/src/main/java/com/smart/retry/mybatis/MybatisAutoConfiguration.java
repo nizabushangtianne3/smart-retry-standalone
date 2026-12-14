@@ -25,8 +25,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.ApplicationContext;
@@ -151,7 +149,9 @@ public class MybatisAutoConfiguration extends CommonConfiguration
         return heartbeatContainer;
     }
     @Bean
-    @ConditionalOnClass(HeartbeatContainer.class)
+    // 原先这里有 @ConditionalOnClass(HeartbeatContainer.class)：HeartbeatContainer 属于
+    // 本类直接 import 的编译期强依赖类（上方 heartbeatContainer 就在 new 它），
+    // 该条件永远为真，不构成任何保护。留着只会让人误以为创建是有条件保护的。
     public RetryContainer retryContainer(SmartExecutorConfigure smartExecutorConfigure, HeartbeatContainer heartbeatContainer,
                                          RetryConfiguration configuration) {
         LOGGER.info("[MybatisAutoConfiguration#retryContainer] Initializing retry container");
