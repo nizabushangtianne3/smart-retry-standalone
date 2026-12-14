@@ -392,15 +392,6 @@
         AND gmt_modified &gt; DATE_SUB(NOW(), INTERVAL #{minutes} MINUTE)
     </select>
 
-    <!-- 检查实例是否有待执行或执行中的任务 -->
-    <select id="countActiveTasksByShardingKey" resultType="java.lang.Integer">
-        SELECT COUNT(*)
-        FROM retry_task
-        WHERE sharding_key = #{shardingKey}
-        AND status IN (0, 1, 3)
-        AND (status != 3 OR retry_num &gt; 0)
-    </select>
-
     <!-- 批量删除任务 -->
     <delete id="batchDeleteByIds">
         DELETE FROM retry_task
