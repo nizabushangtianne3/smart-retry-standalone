@@ -146,6 +146,12 @@ class RetryTaskRepoImplTest {
         requestedTask.setTaskCode(taskCode);
         requestedTask.setUniqueKey(uniqueKey);
         assertThrows(RetryException.class, () -> new RetryTaskRepoImpl(dao).saveRetryTask(requestedTask));
+        // 校验必须在任何字段写入之前完成：超限后入参 DO 仍是调用方的原始值。
+        assertEquals(taskCode, requestedTask.getTaskCode());
+        assertEquals(uniqueKey, requestedTask.getUniqueKey());
+        // 活动键仍是工厂预置的合法键，不是截断后的超限键。
+        assertArrayEquals(ActiveDedupKeys.encode(ActiveDedupKeys.of("task-code", "unique-key")),
+                requestedTask.getActiveDedupKey());
         requestedTask.setTaskCode("valid-task-code");
         assertThrows(RetryException.class, () -> new RetryTaskRepoImpl(dao).saveRetryTask(requestedTask));
 
@@ -160,10 +166,19 @@ class RetryTaskRepoImplTest {
         requestedTask.setTaskCode(repeat('任', 129));
         assertThrows(RetryException.class, () -> new RetryTaskRepoImpl(
                 new StubRetryTaskDao(Collections.emptyList(), new AtomicInteger())).saveRetryTask(requestedTask));
+        // uniqueKey 仍是工厂预置值，说明超限时 DO 未被归一化路径改写。
+        assertEquals("unique-key", requestedTask.getUniqueKey());
+        assertArrayEquals(ActiveDedupKeys.encode(ActiveDedupKeys.of("task-code", "unique-key")),
+                requestedTask.getActiveDedupKey());
         requestedTask.setTaskCode("valid-task-code");
         requestedTask.setUniqueKey(repeat('键', 65));
         assertThrows(RetryException.class, () -> new RetryTaskRepoImpl(
                 new StubRetryTaskDao(Collections.emptyList(), new AtomicInteger())).saveRetryTask(requestedTask));
+        // 第二次超限（uniqueKey 65 字符）发生在 validate 阶段，DO 不应被改写。
+        assertEquals("valid-task-code", requestedTask.getTaskCode());
+        assertEquals(repeat('键', 65), requestedTask.getUniqueKey());
+        assertArrayEquals(ActiveDedupKeys.encode(ActiveDedupKeys.of("task-code", "unique-key")),
+                requestedTask.getActiveDedupKey());
     }
 
     @Test

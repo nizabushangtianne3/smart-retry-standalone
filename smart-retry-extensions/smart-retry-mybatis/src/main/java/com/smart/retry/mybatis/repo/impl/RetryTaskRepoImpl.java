@@ -39,13 +39,14 @@ public class RetryTaskRepoImpl implements RetryTaskRepo {
     @Override
     public long saveRetryTask(RetryTaskDO retryTask) {
         String uniqueKey = ActiveDedupKeys.normalizeUniqueKey(retryTask.getUniqueKey());
+        // 先校验再写字段：超限必须原样拒绝，不能先把截断后的键与归一化后的 uniqueKey
+        // 写进入参 DO，否则调用方拿回的对象已被静默改写。
+        validateBusinessKeys(retryTask.getTaskCode(), uniqueKey);
         retryTask.setActiveDedupKey(ActiveDedupKeys.encode(ActiveDedupKeys.ofPersisted(
-                ActiveDedupKeys.truncateTaskCode(retryTask.getTaskCode()),
-                ActiveDedupKeys.truncateUniqueKey(uniqueKey),
+                retryTask.getTaskCode(), uniqueKey,
                 retryTask.getStatus(), retryTask.getRetryNum())));
         retryTask.setUniqueKey(uniqueKey);
         String taskCode = retryTask.getTaskCode();
-        validateBusinessKeys(taskCode, uniqueKey);
         RetryTaskDO existingTask = findExistingActiveTask(taskCode, uniqueKey);
         if (existingTask != null) {
             BeanUtils.copyProperties(existingTask, retryTask);
