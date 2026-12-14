@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DuplicateKeyException;
 
@@ -276,6 +277,32 @@ class TaskServiceTest {
 
         assertEquals(409, failure.getCode());
         assertSame(duplicate, failure.getCause());
+    }
+
+    /**
+     * 三库的唯一约束冲突码不同：MySQL errno 1062、PostgreSQL SQLSTATE 23505、Oracle ORA-00001(errno 1)。
+     * 只要漏掉一个库，该库上的活动键冲突就会退化成 500 而不是 409 业务冲突。
+     */
+    @ParameterizedTest
+    @MethodSource("activeDedupConflictSqlStates")
+    void updateMapsEveryDialectActiveDedupConflictTo409(String sqlState, int errorCode) {
+        DuplicateKeyException duplicate = new DuplicateKeyException("duplicate active task",
+                new SQLException("active_dedup_key violates uk_retry_task_active_dedup", sqlState, errorCode));
+        when(taskDao.selectById(1L)).thenReturn(task(RetryTaskStatus.FAIL.getCode(), 2));
+        when(taskDao.updateIfUnchanged(any(), anyInt(), anyInt())).thenThrow(duplicate);
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> service.updateTask(request(RetryTaskStatus.WAITING.getCode(), 2)));
+
+        assertEquals(409, failure.getCode());
+        assertSame(duplicate, failure.getCause());
+    }
+
+    private static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> activeDedupConflictSqlStates() {
+        return java.util.stream.Stream.of(
+                org.junit.jupiter.params.provider.Arguments.of("23000", 1062),
+                org.junit.jupiter.params.provider.Arguments.of("23505", 0),
+                org.junit.jupiter.params.provider.Arguments.of("23000", 1));
     }
 
     @Test

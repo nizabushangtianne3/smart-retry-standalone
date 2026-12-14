@@ -383,7 +383,11 @@ public class TaskService {
                 boolean activeDedupViolation = message != null
                         && (message.toLowerCase(Locale.ROOT).contains("uk_retry_task_active_dedup")
                         || message.toLowerCase(Locale.ROOT).contains("active_dedup_key"));
-                if (activeDedupViolation && sqlException.getErrorCode() == 1062) {
+                // 三库唯一约束冲突码：MySQL 1062、PostgreSQL SQLSTATE 23505、Oracle ORA-00001(errno 1)。
+                // 只认 MySQL 会让 PG/Oracle 上的活动键冲突退化为 500 系统异常，而不是 409 业务冲突。
+                if (activeDedupViolation && ("23505".equals(sqlException.getSQLState())
+                        || sqlException.getErrorCode() == 1062
+                        || sqlException.getErrorCode() == 1)) {
                     return true;
                 }
             }
