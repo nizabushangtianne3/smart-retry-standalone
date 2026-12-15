@@ -120,6 +120,18 @@ class RetryTaskCacheTest {
         assertEquals(0, RetryTaskCache.size());
     }
 
+    /**
+     * 并发下内存占位数不得超过 max，且恰好只有 max 个不同 key 成功。
+     *
+     * <p>用 CyclicBarrier 让 threads 个线程同时发起，竞争同一个上限。
+     *
+     * <p>局限（2026-12-15 反向验证确认）：本用例抓不到"把 size 检查移出 synchronized"这类
+     * check-then-act 回归。实测把公开重载的 synchronized 去掉、线程数从 50 提到 256，
+     * 三个断言依然全绿——因为 markIfAbsent 对 HashMap 的 containsKey+put 在实测时序下
+     * 未暴露出越界，竞争被 CPU 串行化掩盖。要真正证明临界区原子性，需要能在锁内侧记的
+     * 探针或 JCStress 这类并发测试框架，超出本仓库单测的可行范围。
+     * 因此这里的断言只覆盖"结果与最终态正确"，不要把它当作原子性的证明。
+     */
     @Test
     void tryMarkIfBelowLimit_concurrent_neverExceedsLimit() throws Exception {
         int max = 10;
