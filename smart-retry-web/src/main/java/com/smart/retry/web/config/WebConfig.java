@@ -50,8 +50,6 @@ public class WebConfig implements WebMvcConfigurer {
                                 !resourcePath.endsWith(".woff2") &&
                                 !resourcePath.endsWith(".ttf") &&
                                 !resourcePath.endsWith(".otf") &&
-                                !resourcePath.endsWith(".otf") &&
-                                !resourcePath.endsWith(".svg") &&
                                 !resourcePath.endsWith(".eot")) {
                             return new ClassPathResource("/static/index.html");
                         }
