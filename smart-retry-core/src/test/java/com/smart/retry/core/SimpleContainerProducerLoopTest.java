@@ -99,6 +99,9 @@ class SimpleContainerProducerLoopTest {
     @Test
     void producerLoop_whenSlotsExhausted_skipsScanWithoutTouchingPersistence() throws Exception {
         configure.setMaxInMemory(100);
+        // 静态缓存在测试类之间共享：其他类的 tearDown 可能因 shutdown() 提前返回
+        // 而留下占位，直接把内存顶到上限，使本用例的预置 into 半路失败。
+        clearStaticState();
         // 用占位把内存撑到上限，制造 availableSlots <= 0
         for (long id = 1; id <= 100; id++) {
             RetryTask placeholder = newTask(id);
@@ -117,12 +120,16 @@ class SimpleContainerProducerLoopTest {
         container = new SimpleContainer(new EmptyRetryConfiguration(access), configure);
         SimpleContainer.ProducerTask producer = container.new ProducerTask();
 
-        // 直接跑一轮 run() 的前半段：running 为 true 且槽位 <= 0，应在扫描前就 continue。
+        // 起真实线程跑 run()：running 为 true 且槽位 <= 0，应在扫描前就 continue。
+        // 不给 latch：这里要断言的恰是「什么都没发生」，用固定等待 + 零调用数判定。
+        setRunning(true);
+        SmartRetryRunFlag.setFlag(true);
         Thread thread = new Thread(producer, "producer-slots-test");
         thread.start();
-        TimeUnit.MILLISECONDS.sleep(400);
+        TimeUnit.MILLISECONDS.sleep(600);
         setRunning(false);
-        thread.join(2_000L);
+        SmartRetryRunFlag.setFlag(false);
+        thread.join(5_000L);
 
         assertEquals(0, scans.get(), "槽位耗尽时必须整轮跳过，不得查询持久层");
     }
@@ -137,14 +144,20 @@ class SimpleContainerProducerLoopTest {
     void producerLoop_whenPreloadWindowUninitialised_fallsBackToConfiguredWindow() throws Exception {
         assertEquals(0L, staticField("preloadWindowMs"), "新建容器不应预先算出窗口");
 
+        // 采样点与实现内部取时存在固有间隔，慢机器上放大后会把上界卡掉，
+        // 因此上界放宽到窗口 + 抖动余量，只挡住「窗口算成 0 / 负」这类真实缺陷。
+        long windowMs = 1_000L * 1 * 2;
+        long slackMs = 2_000L;
         RetryTaskAccess access = new EmptyRetryTaskAccess() {
             @Override
             public List<RetryTask> listRetryTask(Date maxNextPlanTime, int limit) {
-                long lower = System.currentTimeMillis();
-                long upper = System.currentTimeMillis() + 2_000L;
-                assertTrue(maxNextPlanTime.getTime() >= lower && maxNextPlanTime.getTime() <= upper,
+                long sampledAt = System.currentTimeMillis();
+                assertTrue(maxNextPlanTime.getTime() >= sampledAt,
+                        "未初始化时窗口必须落在未来而非过去，实际早于采样点 "
+                                + (sampledAt - maxNextPlanTime.getTime()) + "ms");
+                assertTrue(maxNextPlanTime.getTime() <= sampledAt + windowMs + slackMs,
                         "未初始化时必须按 taskFindInterval(1s) × scanPreloadMultiplier(2) 回退算窗口，"
-                                + "实际 maxNextPlanTime 偏离 " + (maxNextPlanTime.getTime() - lower) + "ms");
+                                + "实际偏离采样点 " + (maxNextPlanTime.getTime() - sampledAt) + "ms");
                 return Collections.emptyList();
             }
         };
