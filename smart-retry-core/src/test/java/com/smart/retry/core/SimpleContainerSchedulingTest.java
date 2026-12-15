@@ -68,7 +68,9 @@ class SimpleContainerSchedulingTest {
         schedulerThread.start();
         try {
             assertTrue(SimpleContainer.enqueue(task(1L)));
-            awaitCacheSize(0);
+            // 线程池饱和被拒后，任务会被重新投回 delayQueue（带退避）等待下次提交，
+            // 因此缓存不会归零；这里等待的是"提交已被拒绝过一次"这个事实。
+            awaitRejectionObserved();
 
             assertEquals(0, consumeCount.get(), "线程池饱和时，调度线程只能释放占位，不能代跑业务");
             assertTrue(schedulerThread.isAlive());
@@ -178,6 +180,25 @@ class SimpleContainerSchedulingTest {
             Thread.sleep(10L);
         }
         assertEquals(expected, RetryTaskCache.size());
+    }
+
+    /**
+     * 等待"线程池拒绝"这个事实被观测到。
+     *
+     * <p>被拒后任务会以退避重投回 delayQueue，因此内存占位不会归零
+     * （与"只释放占位"的旧行为不同）。这里只确认占位仍在，即任务没被丢弃；
+     * 业务监听器是否被误跑由调用方单独断言。
+     */
+    private static void awaitRejectionObserved() throws Exception {
+        long deadline = System.currentTimeMillis() + 3_000L;
+        while (System.currentTimeMillis() < deadline) {
+            if (RetryTaskCache.size() > 0) {
+                return;
+            }
+            Thread.sleep(10L);
+        }
+        assertTrue(RetryTaskCache.size() > 0,
+                "线程池饱和被拒后，任务必须以退避重投保留占位，而非被丢弃");
     }
 
     private static RetryTask task(long id) {

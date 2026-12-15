@@ -35,6 +35,10 @@ import java.util.concurrent.*;
  */
 public class SimpleContainer implements RetryContainer {
 
+    /** 线程池拒绝后重投入队的退避间隔：既避免已过期任务立即回队造成空转，
+     *  又远小于 ProducerTask 的兜底扫描周期，让被拒任务尽快重试。 */
+    private static final long REJECTED_REQUEUE_DELAY_MILLIS = 500L;
+
     private static final Logger LOGGER = org.slf4j.LoggerFactory.getLogger(SimpleContainer.class);
 
     // ========== DelayQueue 精准调度相关字段 ==========
@@ -222,6 +226,17 @@ public class SimpleContainer implements RetryContainer {
         ScheduledTask(RetryTask task, Object owner) {
             this.task = task;
             this.executeTimeMillis = task.getNextPlanTime().getTime();
+            this.owner = owner;
+        }
+
+        /**
+         * 以重投延迟构造：线程池饱和被拒时不立即回到队首，否则该任务的
+         * executeTimeMillis 已过期，take() 会立刻返回并再次触发提交，
+         * 在仍饱和的情况下形成空转。
+         */
+        ScheduledTask(RetryTask task, Object owner, long retryDelayMillis) {
+            this.task = task;
+            this.executeTimeMillis = System.currentTimeMillis() + retryDelayMillis;
             this.owner = owner;
         }
 
@@ -537,7 +552,10 @@ public class SimpleContainer implements RetryContainer {
                         try {
                             executor.execute(new ConsumerTask(task, retryConfiguration, scheduledTask.owner, true));
                         } catch (RejectedExecutionException e) {
-                            release(taskKey, scheduledTask.owner);
+                            // 线程池饱和：立即以退避重新入队，而不是只释放占位等 Producer
+                            // 下一轮（taskFindInterval 默认 20s，且该轮可能因内存槽位不足整轮跳过）
+                            // 才把任务捞回来。
+                            requeueAfterRejection(taskKey, scheduledTask);
                             if (running) {
                                 LOGGER.warn("[SchedulerThread] task submission rejected, taskId:{}", task.getId());
                             }
@@ -824,6 +842,28 @@ public class SimpleContainer implements RetryContainer {
             executor.execute(new ConsumerTask(retryTask, retryConfiguration, owner));
         } catch (RejectedExecutionException e) {
             release(taskKey, owner);
+        }
+    }
+
+    /**
+     * 线程池拒绝后立即重投入队。
+     *
+     * <p>被拒任务的 next_plan_time 通常已过期，若原样重投，getDelay() <= 0
+     * 会让 take() 立刻返回并再次提交，在线程池仍饱和时形成空转；故带
+     * 一个退避间隔重排，等队列真正消化后再试。这比只释放占位依赖
+     * ProducerTask 下一轮（taskFindInterval 默认 20s，且该轮可能因内存槽位
+     * 不足整轮跳过）把任务捞回来快一个数量级。
+     */
+    private static void requeueAfterRejection(String taskKey, ScheduledTask scheduledTask) {
+        long retryDelayMillis = REJECTED_REQUEUE_DELAY_MILLIS;
+        try {
+            delayQueue.put(new ScheduledTask(scheduledTask.getTask(), scheduledTask.owner,
+                    retryDelayMillis));
+        } catch (Exception requeueFailure) {
+            // 重投也失败：退回原有兜底路径 —— 释放占位，交由 ProducerTask 扫描恢复。
+            release(taskKey, scheduledTask.owner);
+            LOGGER.warn("[SchedulerThread] requeue after rejection failed, taskId:{}, error:{}",
+                    scheduledTask.getTask().getId(), requeueFailure.toString());
         }
     }
 
