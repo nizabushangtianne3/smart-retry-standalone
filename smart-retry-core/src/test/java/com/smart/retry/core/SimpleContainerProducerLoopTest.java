@@ -1,0 +1,319 @@
+package com.smart.retry.core;
+
+import com.smart.retry.common.RetryConfiguration;
+import com.smart.retry.common.RetryTaskAccess;
+import com.smart.retry.common.SmartRetryRunFlag;
+import com.smart.retry.common.constant.RetryTaskStatus;
+import com.smart.retry.common.identifier.Identifier;
+import com.smart.retry.common.model.RetryTask;
+import com.smart.retry.common.serializer.SmartSerializer;
+import com.smart.retry.core.config.SmartExecutorConfigure;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.lang.reflect.Field;
+import java.util.Collections;
+import java.util.Date;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.DelayQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 守卫 ProducerTask.run() 主循环的正常路径。
+ *
+ * <p>此前 core 测试只覆盖过这条循环的异常分支
+ * （SimpleContainerLifecycleTest.producer_whenPersistenceFails_waitsBeforeRetrying），
+ * 正常扫描路径、槽位用尽跳轮、以及 preloadWindowMs 未初始化时回退到配置值
+ * 计算窗口这三段从未执行。这三段决定兜底扫描能否真正把任务捞回来：
+ * 窗口算错会让 {@code scanAvailableTasks} 用错误的 maxNextPlanTime 查询，
+ * 捞不到任何到期任务；槽位判断写错则要么跳过整轮扫描，要么把内存撑超上限。
+ */
+class SimpleContainerProducerLoopTest {
+
+    private SmartExecutorConfigure configure;
+    private SimpleContainer container;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        configure = new SmartExecutorConfigure();
+        // 缩短扫描间隔，让循环在测试窗口内多跑几轮
+        configure.setTaskFindInterval(1);
+        configure.setMaxInMemory(100);
+        container = new SimpleContainer(new EmptyRetryConfiguration(), configure);
+        container.destroy();
+        clearStaticState();
+        setRunning(true);
+        ShardingContextHolder.initShardingIndex(Collections.singletonList(0L));
+    }
+
+    @AfterEach
+    void tearDown() throws Exception {
+        setRunning(false);
+        SmartRetryRunFlag.setFlag(false);
+        container.destroy();
+        clearStaticState();
+        ShardingContextHolder.initShardingIndex(Collections.emptyList());
+    }
+
+    /**
+     * 正常轮次必须用「当前时间 + 预加载窗口」作为查询上界，并把到期任务捞进队列。
+     *
+     * <p>窗口若算成 0 或负数，maxNextPlanTime 会落在过去，SQL 查不到任何到期
+     * 任务，兜底加载名存实亡。
+     */
+    @Test
+    void producerLoop_scansWithPreloadWindowAndLoadsDueTasks() throws Exception {
+        configure.setLogger(true);
+        CountDownLatch loaded = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        RetryTaskAccess access = new EmptyRetryTaskAccess() {
+            @Override
+            public List<RetryTask> listRetryTask(Date maxNextPlanTime, int limit) {
+                calls.incrementAndGet();
+                Date now = new Date();
+                // 上界必须落在未来（窗口 = 1s × 2 = 2s）
+                assertTrue(maxNextPlanTime.getTime() > now.getTime(),
+                        "maxNextPlanTime 必须落在未来，否则查不到任何到期任务，实际早于当前 " + (now.getTime() - maxNextPlanTime.getTime()) + "ms");
+                loaded.countDown();
+                return Collections.emptyList();
+            }
+        };
+        container = new SimpleContainer(new EmptyRetryConfiguration(access), configure);
+        runProducerUntil(loaded);
+
+        assertTrue(loaded.getCount() == 0, "扫描必须至少执行一次");
+        assertTrue(calls.get() >= 1, "扫描必须真的访问持久层");
+    }
+
+    /**
+     * 内存槽位耗尽时必须整轮跳过扫描，不得再查数据库。
+     *
+     * <p>继续查询只会把捞回来的任务全部入队失败，白耗一次 DB 往返。
+     */
+    @Test
+    void producerLoop_whenSlotsExhausted_skipsScanWithoutTouchingPersistence() throws Exception {
+        configure.setMaxInMemory(100);
+        // 用占位把内存撑到上限，制造 availableSlots <= 0
+        for (long id = 1; id <= 100; id++) {
+            RetryTask placeholder = newTask(id);
+            assertTrue(SimpleContainer.enqueue(placeholder), "预置占位必须成功: id=" + id);
+        }
+        assertEquals(100, RetryTaskCache.size(), "预置占位应已把内存撑到上限");
+
+        AtomicInteger scans = new AtomicInteger();
+        RetryTaskAccess access = new EmptyRetryTaskAccess() {
+            @Override
+            public List<RetryTask> listRetryTask(Date maxNextPlanTime, int limit) {
+                scans.incrementAndGet();
+                return Collections.emptyList();
+            }
+        };
+        container = new SimpleContainer(new EmptyRetryConfiguration(access), configure);
+        SimpleContainer.ProducerTask producer = container.new ProducerTask();
+
+        // 直接跑一轮 run() 的前半段：running 为 true 且槽位 <= 0，应在扫描前就 continue。
+        Thread thread = new Thread(producer, "producer-slots-test");
+        thread.start();
+        TimeUnit.MILLISECONDS.sleep(400);
+        setRunning(false);
+        thread.join(2_000L);
+
+        assertEquals(0, scans.get(), "槽位耗尽时必须整轮跳过，不得查询持久层");
+    }
+
+    /**
+     * preloadWindowMs 未初始化（容器新建未 start）时必须回退到配置值计算。
+     *
+     * <p>缺陷若出现，窗口会是 0，maxNextPlanTime 等于当前时间，SQL 只能捞到
+     * 计划时间早于此刻且刚好等于毫秒的任务，兜底扫描几乎失效。
+     */
+    @Test
+    void producerLoop_whenPreloadWindowUninitialised_fallsBackToConfiguredWindow() throws Exception {
+        assertEquals(0L, staticField("preloadWindowMs"), "新建容器不应预先算出窗口");
+
+        RetryTaskAccess access = new EmptyRetryTaskAccess() {
+            @Override
+            public List<RetryTask> listRetryTask(Date maxNextPlanTime, int limit) {
+                long lower = System.currentTimeMillis();
+                long upper = System.currentTimeMillis() + 2_000L;
+                assertTrue(maxNextPlanTime.getTime() >= lower && maxNextPlanTime.getTime() <= upper,
+                        "未初始化时必须按 taskFindInterval(1s) × scanPreloadMultiplier(2) 回退算窗口，"
+                                + "实际 maxNextPlanTime 偏离 " + (maxNextPlanTime.getTime() - lower) + "ms");
+                return Collections.emptyList();
+            }
+        };
+        container = new SimpleContainer(new EmptyRetryConfiguration(access), configure);
+
+        CountDownLatch scanned = new CountDownLatch(1);
+        RetryTaskAccess signalling = new EmptyRetryTaskAccess() {
+            @Override
+            public List<RetryTask> listRetryTask(Date maxNextPlanTime, int limit) {
+                scanned.countDown();
+                return access.listRetryTask(maxNextPlanTime, limit);
+            }
+        };
+        container = new SimpleContainer(new EmptyRetryConfiguration(signalling), configure);
+        runProducerUntil(scanned);
+        assertTrue(scanned.getCount() == 0, "兜底扫描必须执行到持久层查询");
+    }
+
+    // ========== helpers ==========
+
+    /**
+     * 起一个 ProducerTask 线程，等到闸门放行后停下。
+     *
+     * <p>不自行 interrupt：ProducerTask 的 sleep 在 catch 里只重置中断标志，
+     * 而 run() 的循环靠 running 退出；中断反而会让它走 break 之外的路径。
+     */
+    private void runProducerUntil(CountDownLatch gate) throws Exception {
+        setRunning(true);
+        SmartRetryRunFlag.setFlag(true);
+        Thread thread = new Thread(container.new ProducerTask(), "producer-loop-test");
+        thread.start();
+        try {
+            assertTrue(gate.await(5, TimeUnit.SECONDS), "ProducerTask 未在 5s 内执行到目标动作");
+        } finally {
+            setRunning(false);
+            SmartRetryRunFlag.setFlag(false);
+            thread.interrupt();
+            thread.join(5_000L);
+        }
+    }
+
+    private static RetryTask newTask(long id) {
+        RetryTask task = new RetryTask();
+        task.setId(id);
+        task.setTaskCode("producer-loop-test");
+        task.setStatus(RetryTaskStatus.WAITING.getCode());
+        task.setRetryNum(3);
+        task.setOriginRetryNum(3);
+        task.setIntervalSecond(1);
+        task.setShardingKey(0L);
+        task.setNextPlanTime(new Date(System.currentTimeMillis() - 1_000L));
+        return task;
+    }
+
+    private static Object staticField(String name) throws Exception {
+        Field field = SimpleContainer.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(null);
+    }
+
+    private static void setRunning(boolean value) throws Exception {
+        Field field = SimpleContainer.class.getDeclaredField("running");
+        field.setAccessible(true);
+        field.setBoolean(null, value);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void clearStaticState() throws Exception {
+        Field queue = SimpleContainer.class.getDeclaredField("delayQueue");
+        queue.setAccessible(true);
+        ((DelayQueue<?>) queue.get(null)).clear();
+        Field owners = SimpleContainer.class.getDeclaredField("EXECUTION_OWNERS");
+        owners.setAccessible(true);
+        ((java.util.concurrent.ConcurrentMap<String, Object>) owners.get(null)).clear();
+        RetryTaskCache.clear();
+    }
+
+    private static class EmptyRetryConfiguration implements RetryConfiguration {
+
+        private final RetryTaskAccess access;
+
+        private EmptyRetryConfiguration() {
+            this(new EmptyRetryTaskAccess());
+        }
+
+        private EmptyRetryConfiguration(RetryTaskAccess access) {
+            this.access = access;
+        }
+
+        @Override
+        public RetryTaskAccess getRetryTaskAcess() {
+            return access;
+        }
+
+        @Override
+        public Identifier getIdentifier() {
+            return null;
+        }
+
+        @Override
+        public SmartSerializer getSmartSerializer() {
+            return null;
+        }
+    }
+
+    private static class EmptyRetryTaskAccess implements RetryTaskAccess {
+
+        @Override
+        public List<RetryTask> listDeadTask(int maxExecuteTime) {
+            return Collections.emptyList();
+        }
+
+        @Override
+        public List<RetryTask> listRetryTask() {
+            return Collections.emptyList();
+        }
+
+        @Override
+        public List<RetryTask> listRetryTask(Date maxNextPlanTime, int limit) {
+            return Collections.emptyList();
+        }
+
+        @Override
+        public RetryTask getRetryTask(long taskId) {
+            return null;
+        }
+
+        @Override
+        public long saveRetryTask(RetryTask retryTask) {
+            return 0;
+        }
+
+        @Override
+        public void updateRetryTask(RetryTask retryTask) {
+        }
+
+        @Override
+        public int claimRetryTask(Long id, String executor, Date nextPlanTime, Long shardingKey,
+                                  Integer expectedRetryNum) {
+            return 0;
+        }
+
+        @Override
+        public int markRetryTaskTerminal(Long id, int status, String executor, int retryNum,
+                                         Date nextPlanTime, String attribute) {
+            return 0;
+        }
+
+        @Override
+        public int markNullTaskObjectFail(Long id, String executor, int retryNum, String attribute) {
+            return 0;
+        }
+
+        @Override
+        public int reviveDeadRetryTask(Long id, Date deadTaskTime) {
+            return 0;
+        }
+
+        @Override
+        public void deleteRetryTask(long taskId) {
+        }
+
+        @Override
+        public void stopRetryTask(long taskId) {
+        }
+
+        @Override
+        public int deleteHistoryRetryTask(int clearBeforeDays, int limitRows) {
+            return 0;
+        }
+    }
+}
