@@ -8,7 +8,7 @@ import java.sql.SQLException;
 /**
  * @Author xiaoqiang
  * @Version DatabaseType.java, v 0.1 2025年11月15日 08:51 xiaoqiang
- * @Description: TODO
+ * @Description: 枚举支持的数据库类型，并从数据源元数据判定所属数据库
  */
 public enum DatabaseType {
     MYSQL("mysql", "MySQL", "classpath:smart-mybatis-config-mysql.xml"),

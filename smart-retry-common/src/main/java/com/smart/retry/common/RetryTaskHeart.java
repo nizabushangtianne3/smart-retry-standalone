@@ -3,7 +3,7 @@ package com.smart.retry.common;
 /**
  * @Author xiaoqiang
  * @Version RetryTaskHeart.java, v 0.1 2025年02月15日 22:16 xiaoqiang
- * @Description: TODO
+ * @Description: 重试任务的心跳契约：初始化、心跳通知、失效分片接管与停止
  */
 public interface RetryTaskHeart {
 

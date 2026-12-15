@@ -7,7 +7,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 /**
  * @Author xiaoqiang
  * @Version ConfigureTest.java, v 0.1 2025年02月18日 21:05 xiaoqiang
- * @Description: TODO
+ * @Description: 校验 starter 配置绑定是否生效的测试服务
  */
 public class ConfigureTestService {
 

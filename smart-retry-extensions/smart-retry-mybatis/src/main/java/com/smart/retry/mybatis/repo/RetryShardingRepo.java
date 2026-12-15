@@ -7,7 +7,7 @@ import java.util.List;
 /**
  * @Author xiaoqiang
  * @Version RetryShardingRepo.java, v 0.1 2025年02月15日 23:55 xiaoqiang
- * @Description: TODO
+ * @Description: 分片信息的仓储契约：心跳更新、争抢与按实例查询
  */
 public interface RetryShardingRepo {
 

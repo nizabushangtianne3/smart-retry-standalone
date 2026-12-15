@@ -8,7 +8,7 @@ import java.util.List;
 /**
  * @Author xiaoqiang
  * @Version RetryShardingDao.java, v 0.1 2025年02月15日 23:56 xiaoqiang
- * @Description: TODO
+ * @Description: 分片信息的 MyBatis 数据访问：心跳更新、争抢与查询
  */
 public interface RetryShardingDao {
 

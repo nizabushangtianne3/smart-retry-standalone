@@ -5,7 +5,7 @@ package com.smart.retry.common.constant;
  *
  * @Author gao.gwq
  * @Version RetryOccurType.java, v 0.1 2023年09月14日 15:53 gao.gwq
- * @Description: TODO
+ * @Description: 方法重试的触发判定类型：按异常或按返回结果
  */
 public enum RetryOccurType {
 

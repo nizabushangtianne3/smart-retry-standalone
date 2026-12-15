@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * @Author xiaoqiang
  * @Version TestClassWithList.java, v 0.1 2025年02月21日 15:17 xiaoqiang
- * @Description: TODO
+ * @Description: 列表参数重试的测试实现，监听列表结果执行
  */
 @RetryOnClass(taskCode = "TestClassWithList",retryTaskNotifies = {NotifyTest.class})
 public class TestClassWithList implements RetryLinstener<List<TestModel>> {

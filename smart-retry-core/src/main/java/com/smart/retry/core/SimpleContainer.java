@@ -31,7 +31,7 @@ import java.util.concurrent.*;
 /**
  * @Author xiaoqiang
  * @Version SimpleContainer.java, v 0.1 2025年02月18日 00:24 xiaoqiang
- * @Description: TODO
+ * @Description: 重试调度容器，驱动延迟队列、兜底扫描与执行线程池
  */
 public class SimpleContainer implements RetryContainer {
 
@@ -933,7 +933,7 @@ public class SimpleContainer implements RetryContainer {
      *
      * @Author xiaoqiang
      * @Version ConsumerTask.java, v 0.1 2025年08月27日 xiaoqiang
-     * @Description: TODO
+     * @Description: 单轮任务消费者，校验后反射执行并据结果决定入队或释放
      */
     public static class ConsumerTask implements Runnable {
 

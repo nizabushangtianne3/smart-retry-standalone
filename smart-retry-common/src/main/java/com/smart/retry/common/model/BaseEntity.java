@@ -5,7 +5,7 @@ import java.util.Date;
 /**
  * @Author xiaoqiang
  * @Version BaseEntity.java, v 0.1 2025年02月11日 17:22 xiaoqiang
- * @Description: TODO
+ * @Description: 通用实体基类，提供主键 ID 与创建、修改时间字段
  */
 
 public class BaseEntity implements java.io.Serializable {

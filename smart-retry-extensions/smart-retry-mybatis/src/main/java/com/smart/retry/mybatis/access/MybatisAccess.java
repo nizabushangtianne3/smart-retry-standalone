@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * @Author xiaoqiang
  * @Version MybatisAccess.java, v 0.1 2025年02月15日 22:13 xiaoqiang
- * @Description: TODO
+ * @Description: RetryTaskAccess 的 MyBatis 实现：任务增删改查与 CAS 认领
  */
 public class MybatisAccess implements RetryTaskAccess {
 

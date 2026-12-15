@@ -10,7 +10,7 @@ import javax.sql.DataSource;
 /**
  * @Author xiaoqiang
  * @Version DataSource.java, v 0.1 2025年02月19日 19:02 xiaoqiang
- * @Description: TODO
+ * @Description: 从 spring.datasource.* 读取配置并构建 Druid 数据源
  */
 @Configuration
 public class DataSourceConfiguration {

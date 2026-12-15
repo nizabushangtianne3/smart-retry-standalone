@@ -13,7 +13,7 @@ import org.springframework.context.event.EventListener;
 /**
  * @Author xiaoqiang
  * @Version RetryScanner.java, v 0.1 2025年02月14日 18:52 xiaoqiang
- * @Description: TODO
+ * @Description: 汇总各 RetryScanner，在应用就绪后统一执行 Bean 与方法扫描
  */
 public class RetryScannerMannger implements RetryScanner, ApplicationContextAware {
 

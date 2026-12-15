@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * @Author xiaoqiang
  * @Version MybatisTest.java, v 0.1 2025年02月19日 00:50 xiaoqiang
- * @Description: TODO
+ * @Description: 落库版重试测试类，验证 MyBatis 持久化下的调度与终态
  */
 public class MybatisTest extends AbstractTest {
 

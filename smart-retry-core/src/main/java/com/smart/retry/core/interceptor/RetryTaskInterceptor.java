@@ -9,7 +9,7 @@ import org.springframework.aop.IntroductionInterceptor;
 /**
  * @Author xiaoqiang
  * @Version RetryTaskInterceptor.java, v 0.1 2025年02月14日 19:04 xiaoqiang
- * @Description: TODO
+ * @Description: 拦截被标注方法，转交 DefaultRetryHandler 执行重试
  */
 public class RetryTaskInterceptor implements IntroductionInterceptor {
 

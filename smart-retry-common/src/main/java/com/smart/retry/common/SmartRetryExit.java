@@ -3,7 +3,7 @@ package com.smart.retry.common;
 /**
  * @Author xiaoqiang
  * @Version SmartRtryFlag.java, v 0.1 2025年11月14日 21:19 xiaoqiang
- * @Description: TODO
+ * @Description: 重试组件的进程退出状态，由关闭钩子置位并提供查询
  */
 public class SmartRetryExit {
 

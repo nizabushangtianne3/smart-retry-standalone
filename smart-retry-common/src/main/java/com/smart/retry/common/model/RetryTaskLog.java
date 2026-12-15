@@ -5,7 +5,7 @@ import java.util.Date;
 /**
  * @Author xiaoqiang
  * @Version RetryTaskLog.java, v 0.1 2025年02月11日 19:57 xiaoqiang
- * @Description: TODO
+ * @Description: 重试任务执行日志模型，记录起止时间、状态、执行 IP 与错误原因
  */
 public class RetryTaskLog extends BaseEntity {
 

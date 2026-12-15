@@ -14,7 +14,7 @@ import java.util.Date;
  *
  * @Author xiaoqiang
  * @Version BackOffNextPlanTimeStrategy.java, v 0.1 2025年09月19日 11:19 xiaoqiang
- * @Description: TODO
+ * @Description: 指数退避策略，按尝试次数取 base 间隔的 2^(n-1) 倍并做溢出保护
  */
 class BackOffNextPlanTimeStrategy implements NextPlanTimeStrategy {
 

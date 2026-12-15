@@ -18,7 +18,7 @@ import java.lang.reflect.Method;
 /**
  * @Author xiaoqiang
  * @Version RetryClassScanner.java, v 0.1 2025年02月14日 17:23 xiaoqiang
- * @Description: TODO
+ * @Description: 扫描 Spring 容器中标有重试注解的类并登记类级重试上下文
  */
 public class RetryClassScanner implements RetryScanner {
 

@@ -20,7 +20,7 @@ import java.lang.reflect.Method;
 /**
  * @Author xiaoqiang
  * @Version DefaultRetryHandler.java, v 0.1 2025年02月14日 19:10 xiaoqiang
- * @Description: TODO
+ * @Description: 按重试条件与退避策略驱动方法重试，直到成功或达到终止条件
  */
 public class DefaultRetryHandler implements RetryHandler {
 

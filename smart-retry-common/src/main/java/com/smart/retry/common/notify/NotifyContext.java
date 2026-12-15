@@ -6,7 +6,7 @@ import com.smart.retry.common.model.RetryTask;
 /**
  * @Author xiaoqiang
  * @Version NotifyContext.java, v 0.1 2025年02月18日 17:28 xiaoqiang
- * @Description: TODO
+ * @Description: 重试通知的上下文载体，携带任务、入参、执行状态与结果异常
  */
 public class NotifyContext {
 

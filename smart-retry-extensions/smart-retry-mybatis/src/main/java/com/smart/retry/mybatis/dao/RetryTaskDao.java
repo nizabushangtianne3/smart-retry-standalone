@@ -10,7 +10,7 @@ import java.util.List;
 /**
  * @Author xiaoqiang
  * @Version RetryTaskDao.java, v 0.1 2025年02月16日 20:11 xiaoqiang
- * @Description: TODO
+ * @Description: 重试任务的 MyBatis 数据访问定义：插入、认领、复活与删除
  */
 public interface RetryTaskDao {
 

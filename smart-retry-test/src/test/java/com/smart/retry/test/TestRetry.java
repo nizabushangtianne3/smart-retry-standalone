@@ -6,7 +6,7 @@ import org.springframework.stereotype.Service;
 /**
  * @Author xiaoqiang
  * @Version TestException.java, v 0.1 2025年02月19日 21:04 xiaoqiang
- * @Description: TODO
+ * @Description: 重试主流程的测试类，覆盖成功、失败与重试次数
  */
 @Service
 public class TestRetry {

@@ -5,7 +5,7 @@ import com.smart.retry.common.annotation.RetryOnMethod;
 /**
  * @Author xiaoqiang
  * @Version TestWithParams.java, v 0.1 2025年02月19日 23:22 xiaoqiang
- * @Description: TODO
+ * @Description: 带参数重试方法的测试类，验证入参序列化与还原
  */
 public class TestWithParams {
 

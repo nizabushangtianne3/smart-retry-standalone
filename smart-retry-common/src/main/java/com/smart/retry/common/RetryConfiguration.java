@@ -7,7 +7,7 @@ import com.smart.retry.common.serializer.SmartSerializer;
 /**
  * @Author xiaoqiang
  * @Version RetryConfiguration.java, v 0.1 2025年02月14日 21:15 xiaoqiang
- * @Description: TODO
+ * @Description: 重试配置契约：提供存储访问、标识器与序列化器
  */
 public interface RetryConfiguration {
     /**

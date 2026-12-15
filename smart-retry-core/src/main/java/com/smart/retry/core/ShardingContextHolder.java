@@ -12,7 +12,7 @@ import java.util.stream.Collectors;
 /**
  * @Author xiaoqiang
  * @Version ShardingIndex.java, v 0.1 2025年02月15日 21:42 xiaoqiang
- * @Description: TODO
+ * @Description: 持有分片索引集合，任务创建时取最小索引分配分区
  */
 public class ShardingContextHolder {
 

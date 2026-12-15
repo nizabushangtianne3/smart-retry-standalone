@@ -37,7 +37,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * @Author xiaoqiang
  * @Version DefaultInnovation.java, v 0.1 2025年02月18日 13:41 xiaoqiang
- * @Description: TODO
+ * @Description: 单次任务执行体，认领任务、反射调用业务、落终态并通知
  */
 public class DefaultInnovation implements SmartInnovation {
 

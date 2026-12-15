@@ -16,7 +16,7 @@ import java.util.regex.Pattern;
 /**
  * @Author xiaoqiang
  * @Version IpUtils.java, v 0.1 2025年02月12日 12:42 xiaoqiang
- * @Description: TODO
+ * @Description: 本机有效 IP 的探测、IP 端口格式校验与拆装
  */
 public class IpUtils {
     private static final Logger logger = LoggerFactory.getLogger(IpUtils.class);

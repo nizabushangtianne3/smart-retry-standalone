@@ -3,7 +3,7 @@ package com.smart.retry.common.constant;
 /**
  * @Author xiaoqiang
  * @Version RetryTypeEnum.java, v 0.1 2025年07月15日 17:09 xiaoqiang
- * @Description: TODO
+ * @Description: 下次执行时间的计算策略枚举：固定、递增、斐波那契、退避
  */
 public enum NextPlanTimeStrategyEnum {
 

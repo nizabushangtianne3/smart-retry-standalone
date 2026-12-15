@@ -7,7 +7,7 @@ import java.lang.reflect.Method;
 /**
  * @Author xiaoqiang
  * @Version RetrySnapshot.java, v 0.1 2025年02月15日 16:32 xiaoqiang
- * @Description: TODO
+ * @Description: 登记与查询方法级拦截器链，按 Method 缓存重试快照
  */
 public class RetrySnapshot {
 

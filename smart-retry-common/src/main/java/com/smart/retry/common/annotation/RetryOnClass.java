@@ -9,7 +9,7 @@ import java.lang.annotation.*;
 /**
  * @Author xiaoqiang
  * @Version RetryOnClass.java, v 0.1 2025年02月14日 09:52 xiaoqiang
- * @Description: TODO
+ * @Description: 类级重试注解，声明任务编码、任务描述与通知实现
  */
 @Target({ElementType.TYPE, ElementType.ANNOTATION_TYPE})
 @Retention(RetentionPolicy.RUNTIME)

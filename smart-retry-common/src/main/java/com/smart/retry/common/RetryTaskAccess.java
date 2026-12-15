@@ -8,7 +8,7 @@ import java.util.List;
 /**
  * @Author xiaoqiang
  * @Version RetryTaskAcess.java, v 0.1 2025年02月12日 15:34 xiaoqiang
- * @Description: TODO
+ * @Description: 重试任务存储访问契约：查询、保存、原子认领与终态写入
  */
 public interface RetryTaskAccess {
 

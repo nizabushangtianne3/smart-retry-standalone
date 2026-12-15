@@ -6,7 +6,7 @@ import java.util.List;
 /**
  * @Author xiaoqiang
  * @Version CharPlace.java, v 0.1 2025年09月21日 15:39 xiaoqiang
- * @Description: TODO
+ * @Description: 承载字符占位替换逻辑的测试类
  */
 public class CharPlace {
 

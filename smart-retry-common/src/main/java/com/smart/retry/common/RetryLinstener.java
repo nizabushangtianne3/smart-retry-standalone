@@ -7,7 +7,7 @@ import org.slf4j.LoggerFactory;
 /**
  * @Author xiaoqiang
  * @Version RetryLinstener.java, v 0.1 2025年02月14日 10:30 xiaoqiang
- * @Description: TODO
+ * @Description: 重试消费监听器：定义消费前后回调与成功失败判定
  */
 public interface RetryLinstener<T> {
 

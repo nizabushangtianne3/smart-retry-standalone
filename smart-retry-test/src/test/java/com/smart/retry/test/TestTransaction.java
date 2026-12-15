@@ -8,7 +8,7 @@ import com.smart.retry.common.constant.ExecuteResultStatus;
 /**
  * @Author xiaoqiang
  * @Version TestTransaction.java, v 0.1 2026年02月06日 10:06 xiaoqiang
- * @Description: TODO
+ * @Description: 事务边界下重试的测试实现，监听列表结果执行
  */
 import com.smart.retry.common.RetryLinstener;
 import org.springframework.transaction.annotation.Transactional;

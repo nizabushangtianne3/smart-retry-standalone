@@ -6,7 +6,7 @@ import org.springframework.context.ApplicationContextAware;
 /**
  * @Author xiaoqiang
  * @Version SmartContext.java, v 0.1 2025年11月17日 17:09 xiaoqiang
- * @Description: TODO
+ * @Description: 静态持有 Spring 应用上下文，供外部获取容器实例
  */
 public class SmartContext implements ApplicationContextAware {
 

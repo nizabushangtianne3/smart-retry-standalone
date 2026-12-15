@@ -3,7 +3,7 @@ package com.smart.retry.test;
 /**
  * @Author xiaoqiang
  * @Version TestModel.java, v 0.1 2025年02月21日 12:25 xiaoqiang
- * @Description: TODO
+ * @Description: 重试测试用的数据模型，含字段与建造器
  */
 public class TestModel {
     private String id;

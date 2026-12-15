@@ -23,7 +23,7 @@ import java.util.Date;
 /**
  * @Author xiaoqiang
  * @Version RemoteRetryer.java, v 0.1 2025年02月14日 19:24 xiaoqiang
- * @Description: TODO
+ * @Description: IRetryer 实现，把失败任务转为异步重试交由容器后续调度执行
  */
 public class RemoteRetryer implements IRetryer {
     private static final Logger log = LoggerFactory.getLogger(RemoteRetryer.class);

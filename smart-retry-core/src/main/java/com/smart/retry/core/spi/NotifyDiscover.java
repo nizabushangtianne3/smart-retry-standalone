@@ -13,7 +13,7 @@ import java.util.List;
 /**
  * @Author xiaoqiang
  * @Version NotifySpiDiscover.java, v 0.1 2025年02月18日 16:15 xiaoqiang
- * @Description: TODO
+ * @Description: 启动时收集容器内全部 RetryTaskNotify 实例供通知调用
  */
 public class NotifyDiscover implements ApplicationContextAware, InitializingBean {
 

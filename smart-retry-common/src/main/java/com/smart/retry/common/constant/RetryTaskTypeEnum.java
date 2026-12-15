@@ -3,7 +3,7 @@ package com.smart.retry.common.constant;
 /**
  * @Author xiaoqiang
  * @Version RetryTaskTypeEnum.java, v 0.1 2025年02月14日 09:13 xiaoqiang
- * @Description: TODO
+ * @Description: 重试粒度的枚举：类级别与方法级别
  */
 public enum RetryTaskTypeEnum {
 

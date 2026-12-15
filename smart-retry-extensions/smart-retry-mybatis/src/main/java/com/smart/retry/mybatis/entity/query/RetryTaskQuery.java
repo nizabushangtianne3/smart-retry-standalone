@@ -6,7 +6,7 @@ import java.util.List;
 /**
  * @Author xiaoqiang
  * @Version RetryTaskQuery.java, v 0.1 2025年02月15日 21:19 xiaoqiang
- * @Description: TODO
+ * @Description: 重试任务查询条件载体，含状态、时间、分片、游标与分页参数
  */
 public class RetryTaskQuery {
 

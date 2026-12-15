@@ -3,7 +3,7 @@ package com.smart.retry.common.serializer;
 /**
  * @Author xiaoqiang
  * @Version SerializerObject.java, v 0.1 2025年02月12日 15:29 xiaoqiang
- * @Description: TODO
+ * @Description: 单个方法参数的名称、取值、时序及所属类名载体
  */
 public class SerializerObject implements java.io.Serializable {
     private static final long serialVersionUID = 1L;

@@ -24,7 +24,7 @@ import java.util.Locale;
 /**
  * @Author xiaoqiang
  * @Version RetryTaskRepoImpl.java, v 0.1 2025年02月16日 21:09 xiaoqiang
- * @Description: TODO
+ * @Description: 重试任务的读写实现：保存、更新、认领、超时复活与待执行查询
  */
 public class RetryTaskRepoImpl implements RetryTaskRepo {
 

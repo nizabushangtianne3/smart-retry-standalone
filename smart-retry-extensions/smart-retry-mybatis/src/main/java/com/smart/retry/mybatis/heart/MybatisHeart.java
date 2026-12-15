@@ -20,7 +20,7 @@ import java.util.stream.Collectors;
 /**
  * @Author xiaoqiang
  * @Version MybatisHeart.java, v 0.1 2025年02月15日 22:19 xiaoqiang
- * @Description: TODO
+ * @Description: 基于 MyBatis 的心跳实现：上报心跳并争抢不活跃分区
  */
 public class MybatisHeart implements RetryTaskHeart {
 

@@ -7,7 +7,7 @@ import java.util.Date;
 /**
  * @Author xiaoqiang
  * @Version RetryShardingDO.java, v 0.1 2025年02月15日 23:56 xiaoqiang
- * @Description: TODO
+ * @Description: 分片表实体，记录创建者、实例、最近心跳与状态
  */
 public class RetryShardingDO extends BaseEntity {
 

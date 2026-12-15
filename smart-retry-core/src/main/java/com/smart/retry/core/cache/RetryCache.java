@@ -10,7 +10,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * @Author xiaoqiang
  * @Version RetryCache.java, v 0.1 2025年02月14日 09:54 xiaoqiang
- * @Description: TODO
+ * @Description: 重试任务的内存缓存，按任务编码存取并防止重复注册
  */
 public class RetryCache {
 

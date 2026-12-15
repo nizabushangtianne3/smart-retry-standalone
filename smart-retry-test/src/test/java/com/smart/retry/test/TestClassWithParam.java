@@ -14,7 +14,7 @@ import java.util.logging.SimpleFormatter;
 /**
  * @Author xiaoqiang
  * @Version TestClassWithParam.java, v 0.1 2025年02月21日 12:24 xiaoqiang
- * @Description: TODO
+ * @Description: 单对象参数重试的测试实现，监听模型对象结果
  */
 @RetryOnClass(taskCode = "TestClassWithParam")
 public class TestClassWithParam implements RetryLinstener<TestModel> {

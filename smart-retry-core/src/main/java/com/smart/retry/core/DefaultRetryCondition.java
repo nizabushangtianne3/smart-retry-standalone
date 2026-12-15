@@ -9,7 +9,7 @@ import com.smart.retry.common.model.RetryAttemptContext;
 /**
  * @Author xiaoqiang
  * @Version DefaultRetryCondition.java, v 0.1 2025年02月15日 17:15 xiaoqiang
- * @Description: TODO
+ * @Description: 依据 includes/excludes/异常类型与尝试上下文判断本次失败是否需要重试
  */
 public class DefaultRetryCondition implements RetryCondition {
     private RetryAttemptContext retryAttemptContext;

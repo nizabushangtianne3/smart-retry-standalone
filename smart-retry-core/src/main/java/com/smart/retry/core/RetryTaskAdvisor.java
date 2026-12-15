@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * @Author xiaoqiang
  * @Version RetryTaskAdvisor.java, v 0.1 2025年02月14日 19:30 xiaoqiang
- * @Description: TODO
+ * @Description: 切点顾问，为命中重试注解的方法引入拦截器织入重试逻辑
  */
 public class RetryTaskAdvisor extends AbstractPointcutAdvisor implements IntroductionAdvisor, BeanFactoryAware, InitializingBean {
 

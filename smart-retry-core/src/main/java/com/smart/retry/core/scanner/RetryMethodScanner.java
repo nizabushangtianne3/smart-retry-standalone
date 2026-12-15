@@ -17,7 +17,7 @@ import java.util.Map;
 /**
  * @Author xiaoqiang
  * @Version MethodScanner.java, v 0.1 2025年02月14日 09:49 xiaoqiang
- * @Description: TODO
+ * @Description: 扫描类中带重试注解的方法，解析出方法级重试配置
  */
 public class RetryMethodScanner implements RetryScanner {
 

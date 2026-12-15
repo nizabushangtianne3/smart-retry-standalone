@@ -9,7 +9,7 @@ import java.lang.reflect.Method;
 /**
  * @Author xiaoqiang
  * @Version RetryAttemptContext.java, v 0.1 2025年02月15日 16:02 xiaoqiang
- * @Description: TODO
+ * @Description: 单次重试尝试的上下文，聚合方法、注解配置与当次结果异常
  */
 public class RetryAttemptContext implements Serializable {
 

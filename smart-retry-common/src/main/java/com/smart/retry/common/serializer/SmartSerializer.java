@@ -5,7 +5,7 @@ import java.lang.reflect.Method;
 /**
  * @Author xiaoqiang
  * @Version SmartSerializer.java, v 0.1 2025年02月11日 20:32 xiaoqiang
- * @Description: TODO
+ * @Description: 方法参数序列化契约，定义参数对象与字符串的互转方法
  */
 public interface SmartSerializer {
     /**

@@ -8,7 +8,7 @@ import org.springframework.context.SmartLifecycle;
 /**
  * @Author xiaoqiang
  * @Version HeartbeatContainer.java, v 0.1 2025年02月16日 10:50 xiaoqiang
- * @Description: TODO
+ * @Description: 包装 RetryTaskHeart，按 SmartLifecycle 协议启动/停止重试心跳检测
  */
 public class HeartbeatContainer implements RetryContainer, SmartLifecycle {
 

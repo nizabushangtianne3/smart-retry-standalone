@@ -15,7 +15,7 @@ import java.util.List;
 /**
  * @Author xiaoqiang
  * @Version serializer.java, v 0.1 2025年02月13日 18:48 xiaoqiang
- * @Description: TODO
+ * @Description: 用 JSON 序列化/反序列化重试方法的入参数组，供跨次重试还原参数
  */
 public class JsonSerializer implements SmartSerializer {
 

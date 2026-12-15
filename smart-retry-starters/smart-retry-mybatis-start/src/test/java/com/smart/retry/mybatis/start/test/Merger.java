@@ -5,7 +5,7 @@ import java.util.List;
 /**
  * @Author xiaoqiang
  * @Version Merger.java, v 0.1 2025年11月15日 15:13 xiaoqiang
- * @Description: TODO
+ * @Description: 验证链表合并行为的测试夹具，含链表节点定义与构造
  */
 public class Merger {
 }

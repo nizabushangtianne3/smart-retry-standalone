@@ -7,7 +7,7 @@ import java.util.Date;
 /**
  * @Author xiaoqiang
  * @Version RetryTaskDO.java, v 0.1 2025年02月15日 21:19 xiaoqiang
- * @Description: TODO
+ * @Description: 重试任务表实体，承载状态、间隔、次数、分片与去重键等字段
  */
 public class RetryTaskDO extends BaseEntity {
 

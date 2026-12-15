@@ -13,7 +13,7 @@ import java.lang.annotation.Target;
 /**
  * @Author xiaoqiang
  * @Version Retryable.java, v 0.1 2025年02月12日 11:11 xiaoqiang
- * @Description: TODO
+ * @Description: 方法级重试注解，配置重试异常、次数、间隔策略与回调
  */
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.METHOD)

@@ -3,7 +3,7 @@ package com.smart.retry.common;
 /**
  * @Author xiaoqiang
  * @Version RetryHandler.java, v 0.1 2025年02月14日 19:05 xiaoqiang
- * @Description: TODO
+ * @Description: 重试方法的处理契约：命中注解先执行，指定异常才触发重试
  */
 public interface RetryHandler {
     /**

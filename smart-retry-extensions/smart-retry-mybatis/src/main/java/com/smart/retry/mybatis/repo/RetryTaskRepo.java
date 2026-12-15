@@ -9,7 +9,7 @@ import java.util.List;
 /**
  * @Author xiaoqiang
  * @Version RetryTaskRepo.java, v 0.1 2025年02月16日 21:03 xiaoqiang
- * @Description: TODO
+ * @Description: 重试任务的仓储契约：原子认领、终态写入与死信复活
  */
 public interface RetryTaskRepo {
 

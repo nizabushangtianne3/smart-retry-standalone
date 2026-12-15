@@ -12,7 +12,7 @@ import java.util.Date;
  * 第n项 = 前两项之和
  * @Author xiaoqiang
  * @Version FibonacciNextTimeStrategy.java, v 0.1 2025年07月15日 19:20 xiaoqiang
- * @Description: TODO
+ * @Description: 斐波那契间隔策略，按尝试次数取对应斐波那契数作为间隔倍数
  */
 class FibonacciNextPlanTimeStrategy implements NextPlanTimeStrategy {
 

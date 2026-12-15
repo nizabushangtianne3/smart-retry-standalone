@@ -9,7 +9,7 @@ import java.util.List;
 /**
  * @Author xiaoqiang
  * @Version NotifyTest.java, v 0.1 2025年02月28日 12:25 xiaoqiang
- * @Description: TODO
+ * @Description: 重试通知的测试实现，记录通知回调是否被触发
  */
 public class NotifyTest implements RetryTaskNotify {
 

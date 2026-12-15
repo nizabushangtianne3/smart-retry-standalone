@@ -9,7 +9,7 @@ import java.util.Date;
 /**
  * @Author xiaoqiang
  * @Version NextTimeStrategyManager.java, v 0.1 2025年07月15日 19:21 xiaoqiang
- * @Description: TODO
+ * @Description: 按策略码分发到具体间隔策略，并承担间隔倍数的公共换算与边界校验
  */
 public class NextPlanTimeStrategyManager {
 

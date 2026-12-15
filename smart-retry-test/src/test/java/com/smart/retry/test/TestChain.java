@@ -7,7 +7,7 @@ import org.springframework.stereotype.Service;
 /**
  * @Author xiaoqiang
  * @Version TestChain.java, v 0.1 2025年02月21日 16:28 xiaoqiang
- * @Description: TODO
+ * @Description: 构造链式重试调用场景的测试类
  */
 @Service
 public class TestChain {

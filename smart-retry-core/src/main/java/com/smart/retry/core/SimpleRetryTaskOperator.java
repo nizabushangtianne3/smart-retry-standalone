@@ -25,7 +25,7 @@ import static org.springframework.transaction.annotation.Propagation.REQUIRES_NE
 /**
  * @Author xiaoqiang
  * @Version SimpleRetryTaskCreator.java, v 0.1 2025年02月20日 17:43 xiaoqiang
- * @Description: TODO
+ * @Description: 任务创建与手动触发入口，负责落库、入队时机与状态校验
  */
 public class SimpleRetryTaskOperator<T> implements RetryTaskOperator<T> {
 

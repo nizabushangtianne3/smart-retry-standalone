@@ -10,7 +10,7 @@ import java.util.List;
 /**
  * @Author xiaoqiang
  * @Version RetryShardingRepoImpl.java, v 0.1 2025年02月16日 10:48 xiaoqiang
- * @Description: TODO
+ * @Description: 分片信息的读写实现：新增、刷新心跳、抢占失效分片与按实例查询
  */
 public class RetryShardingRepoImpl implements RetryShardingRepo {
 
