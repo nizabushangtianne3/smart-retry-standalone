@@ -139,7 +139,6 @@ public class SimpleRetryTaskOperator<T> implements RetryTaskOperator<T> {
     }
 
     private void checkRetryCondition(RetryTask task) {
-        // TODO: 2025年02月20日 17:44 xiaoqiang 这里需要实现具体的重试条件判断
         if (StringUtils.isEmpty(task.getTaskCode())) {
             throw new RetryException("task code is empty");
         }

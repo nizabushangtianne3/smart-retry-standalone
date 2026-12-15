@@ -160,7 +160,6 @@ public class MybatisHeart implements RetryTaskHeart {
     }
 
     private String getInstanceId() {
-        //String instanceId = IpUtils.getIp()+":"+port;
         return instanceId;
     }
 

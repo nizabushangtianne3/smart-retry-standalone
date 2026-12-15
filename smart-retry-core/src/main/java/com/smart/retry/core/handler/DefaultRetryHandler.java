@@ -70,10 +70,7 @@ public class DefaultRetryHandler implements RetryHandler {
         } catch (Throwable ex) {
             methodChainModel.setThrowable(ex);
             retryAttemptContext.setThrowable(ex);
-            //return processRetry( ex, methodChainModel);
-        } /*finally {
-            RetryInterceptorSnapot.removeInterceptorChain(methodChainModel.getMethod());
-        }*/
+        }
 
         try {
             return processRetry(retryAttemptContext);

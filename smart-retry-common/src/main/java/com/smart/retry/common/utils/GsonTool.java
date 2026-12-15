@@ -15,7 +15,7 @@ import java.util.Map;
  * @author gao.gwq
  * @version 1.0
  * @date 2022/4/18  13:52
- * @Description TODO
+ * @Description: 基于 Gson 的 JSON 序列化工具，支持泛型与日期格式定制
  */
 public class GsonTool {
     private static Gson GSON = null;

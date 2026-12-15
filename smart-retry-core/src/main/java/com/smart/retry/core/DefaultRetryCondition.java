@@ -70,7 +70,6 @@ public class DefaultRetryCondition implements RetryCondition {
         //如果这个参数是0，则所有的异常都需要注册重试任务
         boolean retryFlag = false;
         if (includes.length == 0 && excludes.length == 0) {
-            //return doRetry(retryable, invocation);
             retryFlag = true;
         }
         if (includes.length > 0) {
