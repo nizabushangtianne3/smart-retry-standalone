@@ -53,19 +53,23 @@ jobs:
 
       - name: Run Maven tests
         run: |
-          mvn -ntp clean test -DskipITs || {
-            echo "::group::Failing tests (surefire reports)"
-            # target/ 不在版本控制内，带 file= 的 ::error 会被 GitHub 丢弃、annotation 数为 0。
-            # 改为不带 file 的 ::error（保留在步骤日志中）并直接打印报告正文。
+          set -o pipefail
+          mvn -ntp clean test -DskipITs 2>&1 | tee /tmp/mvn-tests.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            echo "::group::Maven failure tail"
+            grep -nE 'Tests run:|<<< (FAILURE|ERROR)|BUILD FAILURE|ERROR\]|Reactor Summary' /tmp/mvn-tests.log | tail -n 60
+            echo "::endgroup::"
+            echo "::group::Failing surefire reports"
             find . -path '*/target/surefire-reports/*.txt' | sort | while read -r report; do
               if grep -qE 'Failures: [1-9]|Errors: [1-9]' "$report"; then
-                echo "::error title=Failing test::${report}"
+                echo "--- ${report}"
                 head -n 25 "$report"
               fi
             done
             echo "::endgroup::"
-            exit 1
-          }
+            exit "$status"
+          fi
 
       - name: Upload test reports
         if: ${{ !cancelled() }}
