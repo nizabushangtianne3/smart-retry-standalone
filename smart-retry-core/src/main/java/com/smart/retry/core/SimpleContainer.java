@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * @Author xiaoqiang
@@ -76,6 +77,18 @@ public class SimpleContainer implements RetryContainer {
 
     private static final ConcurrentMap<String, Object> EXECUTION_OWNERS = new ConcurrentHashMap<>();
 
+    /**
+     * 容器生命周期代次。
+     *
+     * <p>{@link #running} 是静态开关：容器销毁后立即重启时，旧线程可能尚未来得及
+     * 观察到 running=false，新一轮 start() 又把它置回 true，旧线程便会复活。
+     * 中断标志还会让它的下一轮 sleep 立即返回，最终形成零间隔忙循环。
+     *
+     * <p>每次启动或停止都递增代次，线程只允许在创建自己的那一代中运行；
+     * 重启后旧线程即使错过 running=false 的瞬间，也会因代次不匹配而退出。
+     */
+    private static final AtomicLong LIFECYCLE_GENERATION = new AtomicLong();
+
     public SimpleContainer(RetryConfiguration retryConfiguration, SmartExecutorConfigure smartExecutorConfigure) {
         this.retryConfiguration = retryConfiguration;
         this.smartConfigure = smartExecutorConfigure;
@@ -93,6 +106,7 @@ public class SimpleContainer implements RetryContainer {
             return;
         }
         running = true;
+        LIFECYCLE_GENERATION.incrementAndGet();
         try {
             initTaskExecutor(smartConfigure);
 
@@ -175,6 +189,8 @@ public class SimpleContainer implements RetryContainer {
                 return;
             }
             running = false;
+            // 立即让当前代次的线程失效，避免 destroy 后马上 start 时旧线程复活。
+            LIFECYCLE_GENERATION.incrementAndGet();
             interrupt(producerThread);
             interrupt(schedulerThread);
             interrupt(deadLetterThread);
@@ -195,6 +211,9 @@ public class SimpleContainer implements RetryContainer {
             if (executor != null) {
                 executor.shutdownNow();
             }
+            // 预加载窗口属于本次启动周期的配置；停机后必须复位，
+            // 否则下一次未 start 的调用会误用上一轮的窗口值。
+            preloadWindowMs = 0L;
             delayQueue.clear();
             RetryTaskCache.clear();
             EXECUTION_OWNERS.clear();
@@ -205,6 +224,10 @@ public class SimpleContainer implements RetryContainer {
         if (thread != null) {
             thread.interrupt();
         }
+    }
+
+    private static boolean isCurrentLifecycle(long generation) {
+        return running && LIFECYCLE_GENERATION.get() == generation;
     }
 
     static String getUniqueKey(RetryTask retryTask) {
@@ -521,9 +544,11 @@ public class SimpleContainer implements RetryContainer {
      * <p>不做 DB 查询，保持调度路径轻量。完整 DB 校验下沉到 ConsumerTask 工作线程中。
      */
     class SchedulerThread implements Runnable {
+        private final long lifecycleGeneration = LIFECYCLE_GENERATION.get();
+
         @Override
         public void run() {
-            while (SmartRetryExit.isRunning() && running) {
+            while (SmartRetryExit.isRunning() && isCurrentLifecycle(lifecycleGeneration)) {
                 try {
                     dispatchOnce();
                 } catch (InterruptedException e) {
@@ -623,10 +648,12 @@ public class SimpleContainer implements RetryContainer {
      * 处理逻辑是：将任务状态设置为失败，并记录失败原因，通知相关人员进行处理
      */
     class DeadLetterTask implements Runnable {
+        private final long lifecycleGeneration = LIFECYCLE_GENERATION.get();
+
         @Override
         public void run() {
 
-            while (SmartRetryExit.isRunning() && running) {
+            while (SmartRetryExit.isRunning() && isCurrentLifecycle(lifecycleGeneration)) {
                 try {
                     TimeUnit.SECONDS.sleep(15);
                 } catch (InterruptedException e) {
@@ -711,6 +738,7 @@ public class SimpleContainer implements RetryContainer {
      */
     class ProducerTask implements Runnable {
         private long sleepBaseTimeMilliseconds;
+        private final long lifecycleGeneration = LIFECYCLE_GENERATION.get();
 
         ProducerTask() {
             this.sleepBaseTimeMilliseconds = smartConfigure.getTaskFindInterval() * 1000L;
@@ -720,7 +748,7 @@ public class SimpleContainer implements RetryContainer {
         public void run() {
 
             LOGGER.info("[ProducerTask#run] start run producer task,sleepBaseTimeMilliseconds {}", sleepBaseTimeMilliseconds);
-            while (SmartRetryExit.isRunning() && running) {
+            while (SmartRetryExit.isRunning() && isCurrentLifecycle(lifecycleGeneration)) {
                 if (!SmartRetryRunFlag.getFlag()) {
                     sleepOneInterval();
                     continue;
@@ -752,7 +780,7 @@ public class SimpleContainer implements RetryContainer {
                     }
                     sleepOneInterval();
                 } catch (Exception e) {
-                    if (!running) {
+                    if (!isCurrentLifecycle(lifecycleGeneration)) {
                         break;
                     }
                     LOGGER.error("[ProducerTask#run] producer task exception errMsg,{}", e.getMessage(), e);

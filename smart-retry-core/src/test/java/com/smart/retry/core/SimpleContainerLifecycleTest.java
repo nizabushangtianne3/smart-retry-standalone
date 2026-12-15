@@ -103,6 +103,8 @@ class SimpleContainerLifecycleTest {
 
         assertFalse(producer.isAlive());
         assertFalse(scheduler.isAlive());
+        assertEquals(0L, staticField("preloadWindowMs"),
+                "容器停机后必须复位静态预加载窗口，避免下一轮未启动的调用误用旧窗口");
         SmartRetryRunFlag.setFlag(false);
         assertFalse(SimpleContainer.enqueue(newTask(1L)));
         container.destroy();
@@ -112,6 +114,31 @@ class SimpleContainerLifecycleTest {
         container.destroy();
         assertFalse(SimpleContainer.enqueue(newTask(3L)));
         assertEquals(0, RetryTaskCache.size());
+    }
+
+    @Test
+    void destroy_thenImmediateStart_oldProducerMustExit() throws Exception {
+        CountDownLatch firstScan = new CountDownLatch(1);
+        RetryTaskAccess recordingAccess = new EmptyRetryTaskAccess() {
+            @Override
+            public List<RetryTask> listRetryTask(Date maxNextPlanTime, int limit) {
+                firstScan.countDown();
+                return Collections.emptyList();
+            }
+        };
+        container = new SimpleContainer(new TestRetryConfiguration(recordingAccess), configure);
+        SmartRetryRunFlag.setFlag(true);
+        container.start();
+        assertTrue(firstScan.await(2, TimeUnit.SECONDS));
+
+        Thread oldProducer = getThread("producerThread");
+        container.destroy();
+        container.start();
+
+        oldProducer.join(2_000L);
+        assertFalse(oldProducer.isAlive(),
+                "旧 Producer 必须在中断后退出，不能在重启后被 running=true 复活并持续扫描");
+        container.destroy();
     }
 
     @Test
@@ -498,6 +525,12 @@ class SimpleContainerLifecycleTest {
         Field field = SimpleContainer.class.getDeclaredField(name);
         field.setAccessible(true);
         return (Thread) field.get(null);
+    }
+
+    private static long staticField(String name) throws Exception {
+        Field field = SimpleContainer.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.getLong(null);
     }
 
     private static void setRunning(boolean value) throws Exception {
