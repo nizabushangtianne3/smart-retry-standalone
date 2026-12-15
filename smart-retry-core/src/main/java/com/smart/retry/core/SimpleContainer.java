@@ -821,30 +821,6 @@ public class SimpleContainer implements RetryContainer {
     // ========== 监控方法（测试 & 运维） ==========
 
 
-    // ========== 原有方法 ==========
-
-    private static void doProduceTask(RetryTask retryTask, RetryConfiguration retryConfiguration) {
-        String taskKey = getUniqueKey(retryTask);
-        Object owner = claimExecution(taskKey);
-        if (owner == null) {
-            if (smartConfigure.shouldLogInfo()) {
-                LOGGER.info("[SimpleContainer#doProduceTask]task exists,taskId:{}", retryTask.getId());
-            }
-            return;
-        }
-
-        ThreadPoolExecutor executor = consumerExecutor;
-        if (executor == null) {
-            release(taskKey, owner);
-            return;
-        }
-        try {
-            executor.execute(new ConsumerTask(retryTask, retryConfiguration, owner));
-        } catch (RejectedExecutionException e) {
-            release(taskKey, owner);
-        }
-    }
-
     /**
      * 线程池拒绝后立即重投入队。
      *
