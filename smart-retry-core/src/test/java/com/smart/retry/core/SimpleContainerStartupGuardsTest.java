@@ -6,6 +6,7 @@ import com.smart.retry.common.identifier.Identifier;
 import com.smart.retry.common.model.RetryTask;
 import com.smart.retry.common.serializer.SmartSerializer;
 import com.smart.retry.core.config.SmartExecutorConfigure;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -51,6 +52,27 @@ class SimpleContainerStartupGuardsTest {
     @AfterEach
     void tearDown() throws Exception {
         container.destroy();
+        clearStaticState();
+    }
+
+    /**
+     * 类级屏障：确认 start() 起的 producer / scheduler 线程已退出再交棒。
+     *
+     * <p>这两条线程读的是静态 retryConfiguration，生命周期跨越测试类。顺序执行下
+     * 若残留线程未停就交棒，它会继续写静态状态，把失败扩散成后续测试类的偶发失败。
+     */
+    @AfterAll
+    static void ensureContainerThreadsStopped() throws Exception {
+        Field runningField = SimpleContainer.class.getDeclaredField("running");
+        runningField.setAccessible(true);
+        runningField.setBoolean(null, false);
+        for (String name : new String[]{"smart-retry-producer", "smart-retry-scheduler"}) {
+            for (Thread thread : Thread.getAllStackTraces().keySet()) {
+                if (name.equals(thread.getName())) {
+                    thread.join(10_000L);
+                }
+            }
+        }
         clearStaticState();
     }
 

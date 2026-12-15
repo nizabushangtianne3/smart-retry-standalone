@@ -8,6 +8,7 @@ import com.smart.retry.common.identifier.Identifier;
 import com.smart.retry.common.model.RetryTask;
 import com.smart.retry.common.serializer.SmartSerializer;
 import com.smart.retry.core.config.SmartExecutorConfigure;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -59,6 +60,28 @@ class SimpleContainerProducerLoopTest {
         container.destroy();
         clearStaticState();
         ShardingContextHolder.initShardingIndex(Collections.emptyList());
+    }
+
+    /**
+     * 类级屏障：确保本类驱动的 ProducerTask 线程全部退出后再交棒给下一个测试类。
+     *
+     * <p>tearDown 只负责把 running 置 false 并 destroy，线程真正退出需要一点时间。
+     * 若在它仍在跑时就交棒，它会继续读静态 retryConfiguration、往 delayQueue /
+     * RetryTaskCache 写占位，把本类的遗留状态混进下一个测试类的断言，形成
+     * 「本机绿、CI 偶发红」类问题。surefire 顺序执行测试类时这条屏障尤其必要。
+     */
+    @AfterAll
+    static void ensureProducerThreadsStopped() throws Exception {
+        setRunning(false);
+        SmartRetryRunFlag.setFlag(false);
+        for (String name : new String[]{"producer-loop-test", "producer-slots-test"}) {
+            for (Thread thread : Thread.getAllStackTraces().keySet()) {
+                if (name.equals(thread.getName())) {
+                    thread.join(10_000L);
+                }
+            }
+        }
+        clearStaticState();
     }
 
     /**

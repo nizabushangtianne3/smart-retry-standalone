@@ -52,7 +52,17 @@ jobs:
           test -z "$(git status --porcelain --untracked-files=all -- static)"
 
       - name: Run Maven tests
-        run: mvn -ntp clean test -DskipITs
+        run: |
+          mvn -ntp clean test -DskipITs || {
+            echo "::group::Failing tests (surefire reports)"
+            find . -path '*/target/surefire-reports/*.txt' | sort | while read -r report; do
+              if grep -qE 'Failures: [1-9]|Errors: [1-9]' "$report"; then
+                echo "::error file=${report}::$(head -n 6 "$report" | tr '\n' ' ')"
+              fi
+            done
+            echo "::endgroup::"
+            exit 1
+          }
 
       - name: Upload test reports
         if: ${{ !cancelled() }}
