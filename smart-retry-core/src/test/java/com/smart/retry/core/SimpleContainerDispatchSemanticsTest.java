@@ -20,13 +20,14 @@ import org.junit.jupiter.api.Test;
 import java.lang.reflect.Field;
 import java.util.Collections;
 import java.util.Date;
-import java.util.concurrent.DelayQueue;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.DelayQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -40,7 +41,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>afterExecute 的成功终态释放占位；</li>
  *   <li>ConsumerTask 对认领竞争失败与抑制型持久化异常的差异化处理；</li>
  *   <li>validateTaskInDB 各条拒绝理由；</li>
- *   <li>reviveDeadTask 的 CAS 未命中路径直接返回而不复活。</li>
+ *   <li>reviveDeadTask 的 CAS 未命中路径直接返回而不复活；</li>
+ *   <li>afterExecute 对非终态任务的重入队，以及 preloadWindowMs 为 0 时的窗口回退。</li>
  * </ul>
  */
 class SimpleContainerDispatchSemanticsTest {
@@ -265,6 +267,145 @@ class SimpleContainerDispatchSemanticsTest {
         Field field = SimpleContainer.class.getDeclaredField("running");
         field.setAccessible(true);
         field.setBoolean(null, value);
+    }
+
+    private static Object executionOwner(String taskKey) throws Exception {
+        Field field = SimpleContainer.class.getDeclaredField("EXECUTION_OWNERS");
+        field.setAccessible(true);
+        return ((java.util.concurrent.ConcurrentMap<String, Object>) field.get(null)).get(taskKey);
+    }
+
+    /**
+     * 公开的 2 参 afterExecute 必须从 EXECUTION_OWNERS 回查 owner。
+     *
+     * <p>这条路径是"同步执行后由容器代为收尾"的入口。若回查失效，重入队会
+     * 丢掉 owner，占位既不会翻回 queued 也无法被后续轮次接管。
+     */
+    @Test
+    void afterExecute_withoutExplicitOwner_resolvesOwnerFromExecutionMap() throws Exception {
+        registerListener(param -> ExecuteResultStatus.FAIL);
+        RetryTask task = newTask(30L);
+        task.setStatus(RetryTaskStatus.FAIL.getCode());
+        task.setNextPlanTime(new Date());
+        setPreloadWindowMs(0L);
+        Object owner = SimpleContainer.claimExecution(SimpleContainer.getUniqueKey(task));
+        assertNotNull(owner);
+        assertEquals(owner, executionOwner(SimpleContainer.getUniqueKey(task)),
+                "claimExecution 必须登记 EXECUTION_OWNERS 供 afterExecute 回查");
+        delayQueueField().clear();
+
+        // 不传 owner：afterExecute 必须自行从 EXECUTION_OWNERS 取回
+        assertTrue(SimpleContainer.afterExecute(task),
+                "回查到 owner 的非终态任务必须重入队");
+
+        assertEquals(1, delayQueueSize());
+        SimpleContainer.ScheduledTask scheduled =
+                (SimpleContainer.ScheduledTask) delayQueueField().peek();
+        assertEquals(owner, scheduledOwner(scheduled),
+                "重入队必须沿用 EXECUTION_OWNERS 里的 owner");
+        RetryTaskCache.unmark(SimpleContainer.getUniqueKey(task));
+    }
+
+    /**
+     * 计划时间为 null 的任务不得重入队。
+     *
+     * <p>nextPlanTime 是 ScheduledTask 排序的依据，null 会让 DelayQueue 直接抛
+     * NullPointerException；必须在这里就拒绝并把占位交还 Producer。
+     */
+    @Test
+    void afterExecute_nullPlanTime_doesNotRequeue() throws Exception {
+        registerListener(param -> ExecuteResultStatus.FAIL);
+        RetryTask task = newTask(33L);
+        task.setStatus(RetryTaskStatus.FAIL.getCode());
+        task.setRetryNum(3);
+        task.setNextPlanTime(null);
+        setPreloadWindowMs(0L);
+        RetryTaskCache.tryMark(SimpleContainer.getUniqueKey(task));
+
+        assertFalse(SimpleContainer.afterExecute(task),
+                "计划时间为 null 的任务必须被拒绝重入队");
+
+        assertEquals(0, RetryTaskCache.size(), "被拒后必须释放占位等待 Producer 兜底");
+        assertEquals(0, delayQueueSize());
+    }
+
+    private static void setPreloadWindowMs(long millis) throws Exception {
+        Field field = SimpleContainer.class.getDeclaredField("preloadWindowMs");
+        field.setAccessible(true);
+        field.setLong(null, millis);
+    }
+
+    private static Object scheduledOwner(SimpleContainer.ScheduledTask scheduled) throws Exception {
+        Field field = SimpleContainer.ScheduledTask.class.getDeclaredField("owner");
+        field.setAccessible(true);
+        return field.get(scheduled);
+    }
+
+    /**
+     * 失败且未终态、仍在预加载窗口内的任务必须由 afterExecute 重新入队。
+     *
+     * <p>守卫"单次执行模型"的核心契约：afterExecute 不是单向释放，非终态任务
+     * 必须回投 DelayQueue 由调度器异步推进下一轮，且占位从 executing 翻回 queued
+     * （markQueued），让后续轮次仍能接管。
+     */
+    @Test
+    void afterExecute_failedWithRetriesLeft_requeuesAndKeepsPlaceholder() throws Exception {
+        registerListener(param -> ExecuteResultStatus.FAIL);
+        RetryTask task = newTask(20L);
+        task.setStatus(RetryTaskStatus.FAIL.getCode());
+        task.setNextPlanTime(new Date());
+        setPreloadWindowMs(0L);
+        Object owner = SimpleContainer.claimExecution(SimpleContainer.getUniqueKey(task));
+        assertNotNull(owner);
+        assertEquals(0, delayQueueSize());
+
+        assertTrue(SimpleContainer.afterExecute(task, owner),
+                "失败且剩余次数大于 0 的任务必须重新入队等待异步重试");
+
+        assertEquals(1, delayQueueSize(), "afterExecute 必须把一个重试记录放回 DelayQueue");
+        assertEquals(1, RetryTaskCache.size(),
+                "重入队后占位必须保留为 queued，不能被 unmark 掉");
+        SimpleContainer.ScheduledTask scheduled =
+                (SimpleContainer.ScheduledTask) delayQueueField().peek();
+        assertNotNull(scheduled);
+        assertEquals(owner, scheduledOwner(scheduled),
+                "重入队必须沿用原执行方的 owner，否则后续轮次无法接力");
+        assertNotNull(SimpleContainer.claimExecution(SimpleContainer.getUniqueKey(task)),
+                "markQueued 后占位必须允许被再次接管");
+        RetryTaskCache.unmark(SimpleContainer.getUniqueKey(task));
+    }
+
+    /**
+     * preloadWindowMs 未被容器启动写入时，isInWindow 必须回退到配置值计算。
+     *
+     * <p>该分支只在"静态字段为 0"时可达。若回退逻辑失效，窗口会被判为 0，
+     * 导致所有失败任务被判定为窗口外而丢弃，退化成只释放不重试。
+     */
+    @Test
+    void isInWindow_withUninitializedWindow_fallsBackToConfiguredWindow() throws Exception {
+        configure.setTaskFindInterval(2);
+        configure.setScanPreloadMultiplier(2);
+        setPreloadWindowMs(0L);
+        registerListener(param -> ExecuteResultStatus.FAIL);
+
+        // 配置窗口 = 2*2*1000 = 4s：3s 后的计划时间应落在窗口内
+        RetryTask insideWindow = newTask(21L);
+        insideWindow.setStatus(RetryTaskStatus.FAIL.getCode());
+        insideWindow.setNextPlanTime(new Date(System.currentTimeMillis() + 3_000L));
+        Object owner = SimpleContainer.claimExecution(SimpleContainer.getUniqueKey(insideWindow));
+        assertNotNull(owner);
+        assertTrue(SimpleContainer.afterExecute(insideWindow, owner),
+                "preloadWindowMs 为 0 时必须按配置窗口判定，3s 内的计划时间应入队");
+        RetryTaskCache.unmark(SimpleContainer.getUniqueKey(insideWindow));
+
+        RetryTask outsideWindow = newTask(22L);
+        outsideWindow.setStatus(RetryTaskStatus.FAIL.getCode());
+        outsideWindow.setNextPlanTime(new Date(System.currentTimeMillis() + 6_000L));
+        RetryTaskCache.tryMark(SimpleContainer.getUniqueKey(outsideWindow));
+        assertFalse(SimpleContainer.afterExecute(outsideWindow),
+                "超出配置窗口的任务必须被释放，不能提前入队空等");
+        assertEquals(0, RetryTaskCache.size(),
+                "两轮用例累计后占位必须全部释放干净");
     }
 
     private static void clearStaticState() throws Exception {
