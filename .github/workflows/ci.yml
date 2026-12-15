@@ -55,9 +55,12 @@ jobs:
         run: |
           mvn -ntp clean test -DskipITs || {
             echo "::group::Failing tests (surefire reports)"
+            # target/ 不在版本控制内，带 file= 的 ::error 会被 GitHub 丢弃、annotation 数为 0。
+            # 改为不带 file 的 ::error（保留在步骤日志中）并直接打印报告正文。
             find . -path '*/target/surefire-reports/*.txt' | sort | while read -r report; do
               if grep -qE 'Failures: [1-9]|Errors: [1-9]' "$report"; then
-                echo "::error file=${report}::$(head -n 6 "$report" | tr '\n' ' ')"
+                echo "::error title=Failing test::${report}"
+                head -n 25 "$report"
               fi
             done
             echo "::endgroup::"
