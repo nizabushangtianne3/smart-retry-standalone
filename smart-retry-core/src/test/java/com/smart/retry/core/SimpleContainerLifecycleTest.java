@@ -9,6 +9,7 @@ import com.smart.retry.common.identifier.Identifier;
 import com.smart.retry.common.model.RetryTask;
 import com.smart.retry.common.serializer.SmartSerializer;
 import com.smart.retry.core.config.SmartExecutorConfigure;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -52,6 +53,31 @@ class SimpleContainerLifecycleTest {
         container.destroy();
         clearStaticState();
         SmartRetryRunFlag.setFlag(false);
+    }
+
+    /**
+     * 类级屏障：确认本类通过 start() 起的容器线程全部退出后再交棒。
+     *
+     * <p>SimpleContainer 的 retryConfiguration / delayQueue / RetryTaskCache /
+     * EXECUTION_OWNERS / running 全是静态。tearDown 只负责 destroy，线程真正退出
+     * 需要一点时间；surefire 顺序执行测试类时，残留线程未退出就交棒会继续写
+     * 静态状态，把本类遗留混进下一个类的断言 —— 表现为「本机绿、CI 偶发红」。
+     *
+     * <p>本类 7 处 start()，覆盖 restart 场景的那些会在 destroy 后立刻再 start，
+     * 线程引用已被覆盖，只能按线程名从 JVM 全部线程里回收。
+     */
+    @AfterAll
+    static void ensureContainerThreadsStopped() throws Exception {
+        setRunning(false);
+        SmartRetryRunFlag.setFlag(false);
+        for (String name : new String[]{"smart-retry-producer", "smart-retry-scheduler"}) {
+            for (Thread thread : Thread.getAllStackTraces().keySet()) {
+                if (name.equals(thread.getName())) {
+                    thread.join(10_000L);
+                }
+            }
+        }
+        clearStaticState();
     }
 
     @SuppressWarnings("unchecked")

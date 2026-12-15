@@ -11,6 +11,7 @@ import com.smart.retry.common.model.RetryTaskObject;
 import com.smart.retry.common.serializer.SmartSerializer;
 import com.smart.retry.core.cache.RetryCache;
 import com.smart.retry.core.config.SmartExecutorConfigure;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -65,6 +66,31 @@ class SimpleContainerSchedulingTest {
         }
         RetryCache.remove(TASK_CODE);
         ShardingContextHolder.initShardingIndex(Collections.emptyList());
+    }
+
+    /**
+     * 类级屏障：确认本类 start() / 直接 new 的容器线程全部退出后再交棒。
+     *
+     * <p>SimpleContainer 的 retryConfiguration / delayQueue / RetryTaskCache /
+     * EXECUTION_OWNERS / running 全是静态。tearDown 只负责 destroy，线程真正退出
+     * 需要时间；顺序执行测试类时残留线程会继续写静态状态，把本类遗留混进下一个类
+     * 的断言，表现为「本机绿、CI 偶发红」。
+     *
+     * <p>本类既走 container.start()（起 smart-retry-producer / -scheduler），
+     * 也直接 new 了名为 scheduler-rejection-test 的调度线程，三类都要回收。
+     */
+    @AfterAll
+    static void ensureContainerThreadsStopped() throws Exception {
+        setRunning(false);
+        for (String name : new String[]{"smart-retry-producer", "smart-retry-scheduler",
+                "scheduler-rejection-test"}) {
+            for (Thread thread : Thread.getAllStackTraces().keySet()) {
+                if (name.equals(thread.getName())) {
+                    thread.join(10_000L);
+                }
+            }
+        }
+        clearStaticState();
     }
 
     @SuppressWarnings("unchecked")

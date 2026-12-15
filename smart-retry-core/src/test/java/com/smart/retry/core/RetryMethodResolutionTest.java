@@ -15,6 +15,7 @@ import com.smart.retry.core.innovation.DefaultInnovation;
 import com.smart.retry.core.retry.RemoteRetryer;
 import com.smart.retry.core.scanner.RetryMethodScanner;
 import com.smart.retry.core.serializer.JsonSerializer;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -59,6 +60,25 @@ class RetryMethodResolutionTest {
         container.destroy();
         RetryCache.getAll().clear();
         RetryTaskCache.clear();
+    }
+
+    /**
+     * 类级屏障：确认本类 start() 起的容器线程退出后再交棒。
+     *
+     * <p>SimpleContainer 的 retryConfiguration / RetryTaskCache 全是静态，线程生命周期
+     * 跨越测试类。tearDown 只负责 destroy，线程真正退出需要时间；顺序执行测试类时
+     * 残留线程会继续写静态状态，把本类遗留混进下一个类的断言，
+     * 表现为「本机绿、CI 偶发红」。
+     */
+    @AfterAll
+    static void ensureContainerThreadsStopped() throws Exception {
+        for (String name : new String[]{"smart-retry-producer", "smart-retry-scheduler"}) {
+            for (Thread thread : Thread.getAllStackTraces().keySet()) {
+                if (name.equals(thread.getName())) {
+                    thread.join(10_000L);
+                }
+            }
+        }
     }
 
     @Test

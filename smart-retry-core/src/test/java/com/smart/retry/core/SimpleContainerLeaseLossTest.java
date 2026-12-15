@@ -13,6 +13,7 @@ import com.smart.retry.common.model.RetryTaskObject;
 import com.smart.retry.common.serializer.SmartSerializer;
 import com.smart.retry.core.cache.RetryCache;
 import com.smart.retry.core.config.SmartExecutorConfigure;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -59,6 +60,31 @@ class SimpleContainerLeaseLossTest {
     void tearDown() {
         container.destroy();
         RetryCache.remove(TASK_CODE);
+    }
+
+    /**
+     * 类级屏障：确认本类 start() / 直接 new 的线程全部退出后再交棒。
+     *
+     * <p>SimpleContainer 的 retryConfiguration / delayQueue / RetryTaskCache /
+     * EXECUTION_OWNERS / running 全是静态，线程生命周期跨越测试类。tearDown 只负责
+     * destroy，且用例内的 join(2000) 在上限内未退出时不会报错；残留线程会继续写
+     * 静态状态，把本类遗留混进下一个类的断言，表现为「本机绿、CI 偶发红」。
+     *
+     * <p>本类既走 container.start()（起 smart-retry-producer / -scheduler），也直接
+     * new Thread 包 ConsumerTask 与 SchedulerThread 驱动，全部在此回收。
+     */
+    @AfterAll
+    static void ensureContainerThreadsStopped() throws Exception {
+        Field running = SimpleContainer.class.getDeclaredField("running");
+        running.setAccessible(true);
+        running.setBoolean(null, false);
+        for (String name : new String[]{"smart-retry-producer", "smart-retry-scheduler"}) {
+            for (Thread thread : Thread.getAllStackTraces().keySet()) {
+                if (name.equals(thread.getName())) {
+                    thread.join(10_000L);
+                }
+            }
+        }
     }
 
     @Test
