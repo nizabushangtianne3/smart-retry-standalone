@@ -4,24 +4,9 @@ package com.smart.retry.common.utils;
  * @author gao.gwq
  * @version 1.0
  * @date 2022/5/6  19:21
- * @Description TODO
+ * @Description: 异常消息工具：生成完整堆栈文本与限深精简堆栈文本
  */
 public class ExceptionUtils {
-    public static String createStackTrackMessage(Throwable e) {
-        if (e == null) {
-            return "";
-        }
-        StringBuilder messsage = new StringBuilder();
-        if (e != null) {
-            messsage.append(e.getClass()).append(": ").append(e.getMessage()).append("\n");
-            StackTraceElement[] elements = e.getStackTrace();
-            for (StackTraceElement stackTraceElement : elements) {
-                messsage.append("\t").append(stackTraceElement.toString()).append("\n");
-            }
-        }
-        return messsage.toString();
-    }
-
     // 定义要记录的每个异常堆栈的最大深度
     private static final int MAX_STACK_DEPTH = 6;
 
@@ -81,53 +66,4 @@ public class ExceptionUtils {
             sb.append("\t... ").append(elements.length - MAX_STACK_DEPTH).append(" more\n");
         }
     }
-
-
-    // --- 用于测试的示例 ---
-
-    public static void main(String[] args) {
-        try {
-            // 模拟一个带有深层调用和 cause 的异常
-            level1();
-        } catch (Exception e) {
-            System.out.println("--- Original Full Stack Trace ---");
-            e.printStackTrace(); // 标准完整堆栈输出
-
-            System.out.println("\n--- Concise Stack Trace Message ---");
-            String conciseMessage = createConciseStackTraceMessage(e); // 使用我们的新方法
-            System.out.println(conciseMessage);
-
-            System.out.println("\n--- Comparison with Standard toString() ---");
-            System.out.println(e); // 标准 toString() 通常只包含第一行和消息
-        }
-    }
-
-    // 示例方法链，用于生成深层堆栈
-    private static void level1() throws Exception {
-        try {
-            level2();
-        } catch (RuntimeException re) {
-            // 抛出一个带 cause 的新异常
-            throw new Exception("Error occurred in level1", re);
-        }
-    }
-
-    private static void level2() throws RuntimeException {
-        try {
-            level3();
-        } catch (IllegalArgumentException iae) {
-            throw new RuntimeException("Wrapped in RuntimeException", iae);
-        }
-    }
-
-    private static void level3() throws IllegalArgumentException {
-        // 最终抛出原始异常
-        int a = 1/0;
-        //throw new IllegalArgumentException("Something went wrong deep inside level3!");
-        // 故意制造一个较长的堆栈跟踪以便观察效果
-//        for(int i=0; i< 20; i++){
-//            new Exception().printStackTrace();
-//        }
-    }
-
 }
