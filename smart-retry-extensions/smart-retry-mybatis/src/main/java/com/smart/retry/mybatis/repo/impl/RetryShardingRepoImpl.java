@@ -4,7 +4,6 @@ import com.smart.retry.mybatis.dao.RetryShardingDao;
 import com.smart.retry.mybatis.entity.RetryShardingDO;
 import com.smart.retry.mybatis.repo.RetryShardingRepo;
 
-import java.util.Collections;
 import java.util.List;
 
 /**

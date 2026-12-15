@@ -1,7 +1,6 @@
 package com.smart.retry.mybatis.repo;
 
 import com.smart.retry.mybatis.entity.RetryTaskDO;
-import com.smart.retry.mybatis.entity.query.RetryTaskQuery;
 
 import java.util.Date;
 import java.util.List;

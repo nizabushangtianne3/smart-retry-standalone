@@ -1,6 +1,5 @@
 package com.smart.retry.common;
 
-import java.io.Serializable;
 
 /**
  * @Author xiaoqiang

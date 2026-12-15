@@ -1,7 +1,6 @@
 package com.smart.retry.common;
 
 import com.smart.retry.common.identifier.Identifier;
-import com.smart.retry.common.innovation.SmartInnovation;
 import com.smart.retry.common.serializer.SmartSerializer;
 
 /**

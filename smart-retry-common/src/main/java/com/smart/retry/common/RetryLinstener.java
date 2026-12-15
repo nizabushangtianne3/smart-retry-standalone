@@ -1,8 +1,6 @@
 package com.smart.retry.common;
 
 import com.smart.retry.common.constant.ExecuteResultStatus;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * @Author xiaoqiang

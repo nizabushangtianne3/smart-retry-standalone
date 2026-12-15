@@ -2,8 +2,6 @@ package com.smart.retry.core.scanner;
 
 import com.smart.retry.common.SmartRetryRunFlag;
 import com.smart.retry.common.scanner.RetryScanner;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.BeansException;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.ApplicationContext;
