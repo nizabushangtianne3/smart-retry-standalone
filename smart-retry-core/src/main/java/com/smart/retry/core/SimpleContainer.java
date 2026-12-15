@@ -525,47 +525,58 @@ public class SimpleContainer implements RetryContainer {
         public void run() {
             while (SmartRetryExit.isRunning() && running) {
                 try {
-                    ScheduledTask scheduled = delayQueue.take();  // 阻塞取第一个
-                    List<ScheduledTask> batch = new ArrayList<>(101);
-                    batch.add(scheduled);
-                    delayQueue.drainTo(batch, 100);  // 非阻塞取更多到期任务
-
-                    for (ScheduledTask scheduledTask : batch) {
-                        RetryTask task = scheduledTask.getTask();
-                        String taskKey = getUniqueKey(task);
-                        if (scheduledTask.owner != null
-                                && !RetryTaskCache.isOwner(taskKey, scheduledTask.owner)) {
-                            continue;
-                        }
-
-                        // 仅做内存级分片检查，避免 DB 查询阻塞调度线程
-                        if (!checkShardingInMemory(task)) {
-                            release(taskKey, scheduledTask.owner);
-                            continue;
-                        }
-
-                        ThreadPoolExecutor executor = consumerExecutor;
-                        if (executor == null) {
-                            release(taskKey, scheduledTask.owner);
-                            continue;
-                        }
-                        try {
-                            executor.execute(new ConsumerTask(task, retryConfiguration, scheduledTask.owner, true));
-                        } catch (RejectedExecutionException e) {
-                            // 线程池饱和：立即以退避重新入队，而不是只释放占位等 Producer
-                            // 下一轮（taskFindInterval 默认 20s，且该轮可能因内存槽位不足整轮跳过）
-                            // 才把任务捞回来。
-                            requeueAfterRejection(taskKey, scheduledTask);
-                            if (running) {
-                                LOGGER.warn("[SchedulerThread] task submission rejected, taskId:{}", task.getId());
-                            }
-                        }
-                    }
+                    dispatchOnce();
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     break;
                 } catch (Exception e) {
                     LOGGER.error("[SchedulerThread] error", e);
+                }
+            }
+        }
+
+        /**
+         * 执行一轮派发：阻塞取一个到期任务，连同 drainTo 取得的其他到期任务一起分发。
+         *
+         * <p>抽成包内可见是为让测试同步驱动一轮，避免依赖真实线程的 take() 时序：
+         * 不同平台下线程调度差异会让“任务是否已被取走”这类断言不稳定
+         * （本地绿而 CI 稳定红即由此而来）。
+         */
+        void dispatchOnce() throws InterruptedException {
+            ScheduledTask scheduled = delayQueue.take();  // 阻塞取第一个
+            List<ScheduledTask> batch = new ArrayList<>(101);
+            batch.add(scheduled);
+            delayQueue.drainTo(batch, 100);  // 非阻塞取更多到期任务
+
+            for (ScheduledTask scheduledTask : batch) {
+                RetryTask task = scheduledTask.getTask();
+                String taskKey = getUniqueKey(task);
+                if (scheduledTask.owner != null
+                        && !RetryTaskCache.isOwner(taskKey, scheduledTask.owner)) {
+                    continue;
+                }
+
+                // 仅做内存级分片检查，避免 DB 查询阻塞调度线程
+                if (!checkShardingInMemory(task)) {
+                    release(taskKey, scheduledTask.owner);
+                    continue;
+                }
+
+                ThreadPoolExecutor executor = consumerExecutor;
+                if (executor == null) {
+                    release(taskKey, scheduledTask.owner);
+                    continue;
+                }
+                try {
+                    executor.execute(new ConsumerTask(task, retryConfiguration, scheduledTask.owner, true));
+                } catch (RejectedExecutionException e) {
+                    // 线程池饱和：立即以退避重新入队，而不是只释放占位等 Producer
+                    // 下一轮（taskFindInterval 默认 20s，且该轮可能因内存槽位不足整轮跳过）
+                    // 才把任务捞回来。
+                    requeueAfterRejection(taskKey, scheduledTask);
+                    if (running) {
+                        LOGGER.warn("[SchedulerThread] task submission rejected, taskId:{}", task.getId());
+                    }
                 }
             }
         }

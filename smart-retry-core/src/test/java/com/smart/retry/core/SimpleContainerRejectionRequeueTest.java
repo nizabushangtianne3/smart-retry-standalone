@@ -72,8 +72,7 @@ class SimpleContainerRejectionRequeueTest {
     void rejectionRequeuesTaskThroughSchedulerThread() throws Exception {
         // 用一个 execute() 必抛 RejectedExecutionException 的池来驱动 catch 分支。
         // 这等价于线程池真实饱和（提交被拒），但行为确定：不依赖真实线程池的排队时序，
-        // 也不会因"队列恰好未满"而偶尔不触发拒绝。SchedulerThread 仍是真实线程，
-        // 保证 catch 里的重投接线被真正执行。
+        // 也不会因"队列恰好未满"而偶尔不触发拒绝。
         ThreadPoolExecutor rejecting = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(1)) {
             @Override
@@ -82,23 +81,20 @@ class SimpleContainerRejectionRequeueTest {
             }
         };
         setStaticField("consumerExecutor", rejecting);
-        Thread schedulerThread = new Thread(container.new SchedulerThread(),
-                "rejection-requeue-scheduler");
-        schedulerThread.setDaemon(true);
-        schedulerThread.start();
+
         try {
             assertTrue(SimpleContainer.enqueue(expiredTask()), "入队必须成功");
 
-            // 先等 SchedulerThread 把入队的这一条 take 走并提交被拒，再检测是否有
-            // 重投项出现。若跳过 drained 阶段直接断言"队列非空"，会被 enqueue()
-            // 自己刚放进去的那一条骗过——那与"被拒后重投"无关。
-            assertTrue(awaitDrained(), "调度线程必须取走入队的任务");
-            assertTrue(awaitRequeued(),
+            // 同步驱动一轮派发：take() 拿走任务、execute() 抛异常、catch 里重投。
+            // 不启用真实线程：不同平台的线程调度差异会让"任务是否已被 take 走"这类
+            // 断言不稳定（本地绿而 CI 稳定红即由此而来）。一轮派发完整覆盖 catch
+            // 接线，且结果确定。
+            container.new SchedulerThread().dispatchOnce();
+
+            assertEquals(1, delayQueueSize(),
                     "线程池拒绝后任务必须重新回到 delayQueue，而非只释放占位");
             assertEquals(1, RetryTaskCache.size(), "重投必须保留内存占位，不得就地丢弃任务");
         } finally {
-            schedulerThread.interrupt();
-            schedulerThread.join(2_000L);
             rejecting.shutdownNow();
             container.destroy();
         }
@@ -121,24 +117,24 @@ class SimpleContainerRejectionRequeueTest {
                 "退避不应长到失去即时恢复的意义，实际 delay=" + delayMillis + "ms");
     }
 
-    private boolean awaitDrained() throws Exception {
-        long deadline = System.currentTimeMillis() + 10_000L;
-        while (delayQueueSize() > 0 && System.currentTimeMillis() < deadline) {
-            Thread.sleep(10L);
-        }
-        return delayQueueSize() == 0;
-    }
 
-    private boolean awaitRequeued() throws Exception {
-        long deadline = System.currentTimeMillis() + 10_000L;
-        while (System.currentTimeMillis() < deadline) {
-            if (delayQueueSize() > 0) {
-                return true;
-            }
-            Thread.sleep(10L);
-        }
-        return false;
-    }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
     private void invokeRequeueAfterRejection(String key, Object scheduled) throws Exception {
         Method requeue = SimpleContainer.class.getDeclaredMethod(
