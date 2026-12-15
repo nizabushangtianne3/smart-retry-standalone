@@ -34,19 +34,35 @@ class SimpleContainerLifecycleTest {
     private SmartExecutorConfigure configure;
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws Exception {
         configure = new SmartExecutorConfigure();
         configure.setTaskFindInterval(1);
         configure.getExecutor().setCorePoolSize(1);
         configure.getExecutor().setMaxPoolSize(1);
         container = new SimpleContainer(new EmptyRetryConfiguration(), configure);
         container.destroy();
+        // 静态状态跨测试类共享：shutdown() 在 running 已为 false 时会提前返回，
+        // 跳过 delayQueue / RetryTaskCache / EXECUTION_OWNERS 清理。本类多条断言
+        // 直接依赖 RetryTaskCache.size()，必须自清才能不随执行顺序变化而失败。
+        clearStaticState();
     }
 
     @AfterEach
-    void tearDown() {
+    void tearDown() throws Exception {
         container.destroy();
+        clearStaticState();
         SmartRetryRunFlag.setFlag(false);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void clearStaticState() throws Exception {
+        Field queue = SimpleContainer.class.getDeclaredField("delayQueue");
+        queue.setAccessible(true);
+        ((DelayQueue<?>) queue.get(null)).clear();
+        Field owners = SimpleContainer.class.getDeclaredField("EXECUTION_OWNERS");
+        owners.setAccessible(true);
+        ((java.util.concurrent.ConcurrentMap<String, Object>) owners.get(null)).clear();
+        RetryTaskCache.clear();
     }
 
     @Test

@@ -47,20 +47,28 @@ class SimpleContainerRejectionRequeueTest {
         configure = new SmartExecutorConfigure();
         configure.setMaxInMemory(100);
         container = new SimpleContainer(new NoopConfiguration(), configure);
+        // 分片归属是 SchedulerThread 提交前的第一道检查，为空会走 release 分支
+        // 而不是走线程池拒绝分支。ShardingContextHolder 是静态的，其他测试类
+        // 的 tearDown 会把它重置为空列表，因此必须在本类 setUp 显式声明归属。
+        ShardingContextHolder.initShardingIndex(Collections.singletonList(0L));
+
 
         Field running = SimpleContainer.class.getDeclaredField("running");
         running.setAccessible(true);
         running.setBoolean(null, true);
 
         delayQueue().clear();
+        EXECUTION_OWNERS().clear();
         RetryTaskCache.clear();
     }
 
     @AfterEach
-    void tearDown() {
+    void tearDown() throws Exception {
         container.destroy();
         delayQueue().clear();
+        EXECUTION_OWNERS().clear();
         RetryTaskCache.clear();
+        ShardingContextHolder.initShardingIndex(Collections.emptyList());
     }
 
     @Test
@@ -75,6 +83,7 @@ class SimpleContainerRejectionRequeueTest {
             // 因此不能简单断言"队列非空"——刚入队时它本来就非空。这里等到队列被取空，
             // 再检测是否有新的重投项出现，才能真正证明"被拒后重投"发生在调度链路上。
             awaitDrained();
+
             assertTrue(awaitRequeued(),
                     "线程池饱和被拒后，任务必须重新回到 delayQueue，而非只释放占位");
             assertEquals(1, RetryTaskCache.size(), "重投必须保留内存占位，不得就地丢弃任务");
@@ -92,6 +101,13 @@ class SimpleContainerRejectionRequeueTest {
             Thread.sleep(10L);
         }
         assertTrue(delayQueueSize() == 0, "调度线程必须取走入队的任务");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static java.util.concurrent.ConcurrentMap<String, Object> EXECUTION_OWNERS() throws Exception {
+        Field field = SimpleContainer.class.getDeclaredField("EXECUTION_OWNERS");
+        field.setAccessible(true);
+        return (java.util.concurrent.ConcurrentMap<String, Object>) field.get(null);
     }
 
     private boolean awaitRequeued() throws InterruptedException {
@@ -137,17 +153,27 @@ class SimpleContainerRejectionRequeueTest {
     private void installSaturatedExecutor(CountDownLatch blocked) throws Exception {
         ThreadPoolExecutor executor = new ThreadPoolExecutor(
                 1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(1));
+        CountDownLatch workerStarted = new CountDownLatch(1);
         setStaticField("consumerExecutor", executor);
-        // 占住唯一线程，并把容量为 1 的队列也填满：此后 execute() 必然走 AbortPolicy
+        // 占住唯一线程，并把容量为 1 的队列也填满：此后 execute() 必然走 AbortPolicy。
+        // workerStarted 保证工作线程确实已被占住（而不是还在启动中），否则调度线程
+        // 可能在线程未忙时提交成功，导致本次测试根本不会走到拒绝分支。
         executor.execute(() -> {
+            workerStarted.countDown();
             try {
                 blocked.await();
             } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
             }
         });
+        assertTrue(workerStarted.await(2, TimeUnit.SECONDS), "工作线程必须已被占住");
+        // 第二条只用于填满容量为 1 的队列。它自身要等 worker 空闲才会运行，
+        // 因此不能在其 lambda 内计数；只要能成功入队（未抛 RejectedExecutionException），
+        // 队列即已填满。
         executor.execute(() -> {
         });
+        assertEquals(1, executor.getQueue().size(), "饱和状态必须已建立：工作线程占用中且队列已满");
+        assertEquals(1, executor.getQueue().size(), "饱和状态必须已建立");
     }
 
     private Thread startSchedulerThread() {

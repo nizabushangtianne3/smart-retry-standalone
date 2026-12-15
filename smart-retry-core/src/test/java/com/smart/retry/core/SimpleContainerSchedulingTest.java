@@ -45,18 +45,34 @@ class SimpleContainerSchedulingTest {
         configure.getExecutor().setMaxPoolSize(1);
         container = new SimpleContainer(new TestConfiguration(), configure);
         container.destroy();
+        // 上一个测试类可能在 delayQueue / RetryTaskCache 留下占位（shutdown() 的
+        // early-return 会跳过清理）。本类多条断言直接依赖 RetryTaskCache.size()，
+        // 因此进入每个用例前必须自清，不能依赖 tearDown。
+        clearStaticState();
         setRunning(true);
         ShardingContextHolder.initShardingIndex(Collections.singletonList(0L));
     }
 
     @AfterEach
-    void tearDown() {
+    void tearDown() throws Exception {
         container.destroy();
+        // shutdown() 在 running 已为 false 且无线程时会提前返回，跳过 delayQueue /
+        // RetryTaskCache 清理。测试改写静态 running 后，遗留项会跨测试类堆积，
+        // 使依赖 RetryTaskCache.size() 的断言随执行顺序变化而失败。
+        clearStaticState();
         if (saturatedExecutor != null) {
             saturatedExecutor.shutdownNow();
         }
         RetryCache.remove(TASK_CODE);
         ShardingContextHolder.initShardingIndex(Collections.emptyList());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void clearStaticState() throws Exception {
+        Field queue = SimpleContainer.class.getDeclaredField("delayQueue");
+        queue.setAccessible(true);
+        ((java.util.concurrent.DelayQueue<?>) queue.get(null)).clear();
+        RetryTaskCache.clear();
     }
 
     @Test
