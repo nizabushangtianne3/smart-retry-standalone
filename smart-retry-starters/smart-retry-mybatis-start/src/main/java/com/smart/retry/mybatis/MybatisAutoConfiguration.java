@@ -33,6 +33,7 @@ import org.springframework.context.EnvironmentAware;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Role;
+import org.springframework.context.SmartLifecycle;
 import org.springframework.core.env.Environment;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
@@ -158,6 +159,52 @@ public class MybatisAutoConfiguration extends CommonConfiguration
         RetryContainer retryContainer = new SimpleContainer(configuration, smartExecutorConfigure);
         retryContainer.start();
         return retryContainer;
+    }
+
+    /**
+     * Spring 关闭时依次销毁重试容器与心跳容器。
+     *
+     * <p>SimpleContainer 的 producer/scheduler/deadLetter 三个线程以及 consumerExecutor
+     * 的线程都未设为 daemon，只有静态 shutdown hook 能在 JVM 退出时收拾；HeartbeatContainer
+     * 同理。二者只实现自定义的 RetryLifecycle（start/destroy），Spring 的 context.close()
+     * 不会调用 destroy()，因此这里显式登记一个带销毁逻辑的 bean。
+     *
+     * <p>之所以不直接让 SimpleContainer 实现 SmartLifecycle：它的运行状态存放在静态字段
+     * （全静态设计，shutdown() 也是 static），而 SmartLifecycle 是实例级契约，
+     * isRunning() 会退化成"任一实例反映全局静态状态"的错配。HeartbeatContainer 用的是
+     * 实例字段，故可自行实现。
+     */
+    @Bean
+    public SmartLifecycle retryContainerShutdown(RetryContainer retryContainer, HeartbeatContainer heartbeatContainer) {
+        return new SmartLifecycle() {
+            @Override
+            public void start() {
+                // 两个容器已由各自的 @Bean 方法启动，此处不再重复 start
+            }
+
+            @Override
+            public void stop() {
+                try {
+                    retryContainer.destroy();
+                } finally {
+                    heartbeatContainer.destroy();
+                }
+            }
+
+            @Override
+            public boolean isRunning() {
+                return false;
+            }
+
+            /**
+             * 取最大 phase：保证是两个容器之后最后一个 stop，避免在它们
+             * 仍在输出时提前销毁底层依赖。
+             */
+            @Override
+            public int getPhase() {
+                return Integer.MAX_VALUE;
+            }
+        };
     }
 
 

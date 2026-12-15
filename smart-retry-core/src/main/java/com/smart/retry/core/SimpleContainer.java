@@ -28,14 +28,12 @@ import java.util.Date;
 import java.util.List;
 import java.util.concurrent.*;
 
-import org.springframework.context.SmartLifecycle;
-
 /**
  * @Author xiaoqiang
  * @Version SimpleContainer.java, v 0.1 2025年02月18日 00:24 xiaoqiang
  * @Description: TODO
  */
-public class SimpleContainer implements RetryContainer, SmartLifecycle {
+public class SimpleContainer implements RetryContainer {
 
     private static final Logger LOGGER = org.slf4j.LoggerFactory.getLogger(SimpleContainer.class);
 
@@ -164,24 +162,6 @@ public class SimpleContainer implements RetryContainer, SmartLifecycle {
     @Override
     public void destroy() {
         shutdown();
-    }
-
-    /**
-     * Spring 容器关闭时会调用本方法（经由 SmartLifecycle）。
-     *
-     * <p>SimpleContainer 的 producer/scheduler/deadLetter 三个线程以及 consumerExecutor
-     * 的线程都未设为 daemon，只有静态 shutdown hook 能在 JVM 退出时收拾它们；
-     * 实现 SmartLifecycle 后，Spring 优雅关闭（含内嵌 Tomcat 上下文刷新失败回滚）
-     * 也能及时中断这些线程。
-     */
-    @Override
-    public void stop() {
-        destroy();
-    }
-
-    @Override
-    public boolean isRunning() {
-        return running;
     }
 
     private static void shutdown() {

@@ -1,6 +1,7 @@
 package com.smart.retry.core;
 
 import com.smart.retry.common.RetryContainer;
+import com.smart.retry.common.RetryLifecycle;
 import com.smart.retry.common.RetryTaskHeart;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.Lifecycle;
@@ -18,17 +19,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class ContainerLifecycleContractTest {
 
+    /**
+     * SimpleContainer 不实现 Spring SmartLifecycle：它的运行状态在静态字段
+     * （全静态设计，shutdown() 也是 static），而 SmartLifecycle 是实例级契约，
+     * isRunning() 会退化成"任一实例反映全局静态状态"的错配。
+     * 关闭职责由 MybatisAutoConfiguration 登记的 SmartLifecycle 适配器承担。
+     */
     @Test
     void simpleContainerIsASpringLifecycleSoContextCloseStopsThreads() {
-        assertTrue(Lifecycle.class.isAssignableFrom(SimpleContainer.class),
-                "SimpleContainer 必须实现 Spring Lifecycle，否则 context.close() 不会调用 destroy()");
-        assertTrue(SmartLifecycle.class.isAssignableFrom(SimpleContainer.class));
+        assertFalse(Lifecycle.class.isAssignableFrom(SimpleContainer.class),
+                "SimpleContainer 的状态是静态的，不应实现实例级 Spring Lifecycle");
         assertTrue(RetryContainer.class.isAssignableFrom(SimpleContainer.class),
                 "不得破坏既有的 RetryContainer 契约");
     }
 
     @Test
     void heartbeatContainerIsASpringLifecycleSoContextCloseStopsHeart() {
+        // HeartbeatContainer 用实例字段 started/destroyed，实现 SmartLifecycle 无语义错配
         assertTrue(Lifecycle.class.isAssignableFrom(HeartbeatContainer.class),
                 "HeartbeatContainer 必须实现 Spring Lifecycle，否则心跳线程只能等 JVM 退出");
         assertTrue(SmartLifecycle.class.isAssignableFrom(HeartbeatContainer.class));
@@ -50,7 +57,7 @@ class ContainerLifecycleContractTest {
     }
 
     @Test
- void heartbeatContainerStopIsIdempotent() {
+    void heartbeatContainerStopIsIdempotent() {
         HeartbeatContainer container = new HeartbeatContainer(new RetryTaskHeart() {
         });
         container.start();
@@ -59,5 +66,12 @@ class ContainerLifecycleContractTest {
         container.stop();
 
         assertFalse(container.isRunning());
+    }
+
+    @Test
+    void simpleContainerKeepsRetryLifecycleContract() {
+        // destroy 的幂等由既有的 SimpleContainerLifecycleTest 覆盖；
+        // 这里只确认 MybatisAutoConfiguration 的关闭适配器所依赖的契约仍可用。
+        assertTrue(RetryLifecycle.class.isAssignableFrom(SimpleContainer.class));
     }
 }
