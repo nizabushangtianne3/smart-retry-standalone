@@ -16,6 +16,7 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.concurrent.DelayQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -218,6 +219,68 @@ class SimpleContainerProducerScanTest {
         assertEquals(1, enqueued, "首页数据必须正常入队");
         assertEquals(2, scans.get(), "计划时间倒退时必须中止扫描");
         assertEquals(2, RetryTaskCache.size(), "预置占位必须仍计入内存任务数");
+    }
+
+    /**
+     * 死信复活主路径：查到的死信必须被逐个复活，且用统一的超时判定时间点。
+     *
+     * <p>DeadLetterTask 此前完全没被覆盖，它负责把「执行中超时」的任务重新置为
+     * 待执行；这条路径失效意味着卡死的任务永远不会被捞回，只能靠人工介入。
+     * 这里直接同步驱动 run()：它先 sleep 15s，故用极短超时值并在独立线程调用，
+     * 以 interrupt 提前结束循环。
+     */
+    @Test
+    void deadLetterTask_revivesEveryDeadTask() throws Exception {
+        configure.getDeadTask().setDeadTaskCheck(true);
+        configure.getDeadTask().setTaskMaxExecuteTimeout(60);
+
+        AtomicInteger revivedIds = new AtomicInteger();
+        RetryTask dead = newTask(900L, System.currentTimeMillis() - 3_600_000L);
+        RetryTaskAccess access = new TestAccess() {
+            @Override
+            public List<RetryTask> listDeadTask(int maxExecuteTime) {
+                assertEquals(60, maxExecuteTime, "超时阈值必须取自配置");
+                return List.of(dead);
+            }
+
+            @Override
+            public int reviveDeadRetryTask(Long id, Date deadTaskTime) {
+                revivedIds.incrementAndGet();
+                assertEquals(900L, id.longValue(), "必须复活查询返回的死信任务");
+                // 判定时间点必须是「当前时间 - 超时秒数」，而不是 listDeadTask 的调用时刻
+                long expected = System.currentTimeMillis() - 60 * 1000L;
+                assertTrue(Math.abs(deadTaskTime.getTime() - expected) < 5_000L,
+                        "死信判定时间点必须由配置超时值推导，实际偏离 " + (deadTaskTime.getTime() - expected) + "ms");
+                return 1;
+            }
+        };
+        SimpleContainer.DeadLetterTask deadLetter = containerFor(access).new DeadLetterTask();
+
+        setRunning(true);
+        Thread thread = new Thread(deadLetter, "dead-letter-test");
+        thread.start();
+        try {
+            // 首轮必然先 sleep 15s，这里只验证循环体能走到复活调用；
+            // 用 interrupt 结束，避免用例被 15s 拖住。
+            assertTrue(awaitUntil(revivedIds, 1, 20_000L), "死信任务必须被复活");
+        } finally {
+            setRunning(false);
+            thread.interrupt();
+            thread.join(5_000L);
+        }
+        assertEquals(1, revivedIds.get(), "每个死信任务都必须恰好复活一次");
+    }
+
+    private static boolean awaitUntil(AtomicInteger counter, int expected, long timeoutMillis)
+            throws InterruptedException {
+        long deadline = System.currentTimeMillis() + timeoutMillis;
+        while (System.currentTimeMillis() < deadline) {
+            if (counter.get() >= expected) {
+                return true;
+            }
+            TimeUnit.MILLISECONDS.sleep(20L);
+        }
+        return counter.get() >= expected;
     }
 
     // ========== helpers ==========

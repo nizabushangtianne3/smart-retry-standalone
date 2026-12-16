@@ -115,6 +115,40 @@ class SimpleContainerProducerLoopTest {
     }
 
     /**
+     * 扫描真正捞到任务时，必须把它们全部放进 DelayQueue 并登记占位。
+     *
+     * <p>此前只验证过「访问过持久层」，没验证过入队结果：扫描返回非空却一条都
+     * 没进队，占位也不会登记，兜底加载等于白跑，而 SchedulerThread 永远等不到任务。
+     *
+     * <p>闸门必须落在「第二轮扫描」而不是「第一轮取数」：enqueue 发生在取数返回
+     * 之后，若第一轮取数时就停 Producer，running 已被置 false，enqueue 会按停机
+     * 语义正常拒绝，断言到的就不再是扫描入队语义，而是停机竞态。上一轮扫描与本轮
+     * 之间隔着 taskFindInterval 的等待，第二轮开始时第一轮的占位与队列已全部落定。
+     */
+    @Test
+    void producerLoop_enqueuesEveryScannedTask() throws Exception {
+        configure.setLogger(true);
+        clearStaticState();
+        CountDownLatch secondScan = new CountDownLatch(1);
+        AtomicInteger scans = new AtomicInteger();
+        RetryTaskAccess access = new EmptyRetryTaskAccess() {
+            @Override
+            public List<RetryTask> listRetryTask(Date maxNextPlanTime, int limit) {
+                if (scans.incrementAndGet() == 1) {
+                    return List.of(newTask(501L), newTask(502L));
+                }
+                secondScan.countDown();
+                return Collections.emptyList();
+            }
+        };
+        container = new SimpleContainer(new EmptyRetryConfiguration(access), configure);
+        runProducerUntil(secondScan);
+
+        assertEquals(2, RetryTaskCache.size(), "扫描捞回的任务必须全部登记内存占位");
+        assertEquals(2, delayQueueSize(), "扫描捞回的任务必须全部进入延迟队列");
+    }
+
+    /**
      * 内存槽位耗尽时必须整轮跳过扫描，不得再查数据库。
      *
      * <p>继续查询只会把捞回来的任务全部入队失败，白耗一次 DB 往返。
@@ -200,6 +234,12 @@ class SimpleContainerProducerLoopTest {
     }
 
     // ========== helpers ==========
+
+    private static int delayQueueSize() throws Exception {
+        Field queue = SimpleContainer.class.getDeclaredField("delayQueue");
+        queue.setAccessible(true);
+        return ((DelayQueue<?>) queue.get(null)).size();
+    }
 
     /**
      * 起一个 ProducerTask 线程，等到闸门放行后停下。
