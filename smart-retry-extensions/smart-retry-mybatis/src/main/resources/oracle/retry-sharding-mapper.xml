@@ -36,12 +36,12 @@
         status,
         last_heartbeat)
         VALUES (
-        #{id}, <!-- 使用 selectKey 获取的 ID -->
+        #{id,jdbcType=BIGINT}, <!-- 使用 selectKey 获取的 ID -->
         SYSDATE, <!-- Oracle 使用 SYSDATE -->
-        #{creatorId},
-        #{instanceId}, <!-- 修正后的属性名 -->
-        #{status},
-        #{lastHeartbeat})
+        #{creatorId,jdbcType=VARCHAR},
+        #{instanceId,jdbcType=VARCHAR}, <!-- 修正后的属性名 -->
+        #{status,jdbcType=TINYINT},
+        #{lastHeartbeat,jdbcType=TIMESTAMP})
     </insert>
 
     <!-- 方法二：如果坚持使用触发器自动生成ID且MyBatis配置支持 -->
@@ -73,8 +73,8 @@
         <!-- 使用子查询方式更新，兼容 Oracle -->
         UPDATE retry_sharding rs
         SET
-        status = #{status},
-        instance_id = #{instanceId},
+        status = #{status,jdbcType=TINYINT},
+        instance_id = #{instanceId,jdbcType=VARCHAR},
         last_heartbeat = SYSDATE
         WHERE rs.id = (
         SELECT id FROM (
@@ -91,9 +91,9 @@
         UPDATE retry_sharding
         SET
         last_heartbeat = SYSDATE, <!-- Oracle 使用 SYSDATE -->
-        status = #{status}
+        status = #{status,jdbcType=TINYINT}
         WHERE
-        instance_id = #{instanceId}
+        instance_id = #{instanceId,jdbcType=VARCHAR}
     </update>
 
     <select id="selectAllWithPage" resultMap="RetryShardingMAP">

@@ -58,12 +58,37 @@ class DatabaseMapperConfigurationTest {
                 mapper.indexOf("</update>", mapper.indexOf("<update id=\"scrambleDeadSharding\"")));
 
         assertTrue(update.contains("UPDATE retry_sharding rs"));
-        assertTrue(update.contains("status = #{status}"));
-        assertTrue(update.contains("instance_id = #{instanceId}"));
+        assertTrue(update.contains("status = #{status,jdbcType=TINYINT}"));
+        assertTrue(update.contains("instance_id = #{instanceId,jdbcType=VARCHAR}"));
         assertTrue(update.contains("last_heartbeat = SYSDATE"));
         assertFalse(update.contains("rs.status ="));
         assertFalse(update.contains("rs.instance_id ="));
         assertFalse(update.contains("rs.last_heartbeat ="));
+    }
+
+    @Test
+    void oracleWriteStatementsDeclareJdbcTypesForNullableParameters() throws IOException {
+        assertInsertBindingsDeclareJdbcTypes(
+                mapperText("oracle", "retry-task-mapper.xml"),
+                "retry-task-mapper.xml");
+        assertInsertBindingsDeclareJdbcTypes(
+                mapperText("oracle", "retry-sharding-mapper.xml"),
+                "retry-sharding-mapper.xml");
+    }
+
+    private void assertInsertBindingsDeclareJdbcTypes(String mapper, String mapperName) {
+        int start = mapper.indexOf("<insert id=\"insert\"");
+        int end = mapper.indexOf("</insert>", start);
+        assertTrue(start >= 0 && end > start, () -> mapperName + " 缺少 insert 语句");
+        String insert = mapper.substring(start, end);
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("#\\{([^}]+)}")
+                .matcher(insert);
+        while (matcher.find()) {
+            String binding = matcher.group(1);
+            assertTrue(binding.contains("jdbcType="),
+                    () -> mapperName + " 的 " + binding + " 未声明 jdbcType，Oracle 绑定 NULL 会报 ORA-17004");
+        }
     }
 
     @Test

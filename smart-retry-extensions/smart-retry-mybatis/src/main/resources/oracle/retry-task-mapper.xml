@@ -164,7 +164,7 @@
         max_execute_time -- 添加缺失的字段
         )
         values (
-        #{id},
+        #{id,jdbcType=BIGINT},
         SYSDATE, -- 替换 CURRENT_TIMESTAMP
         SYSDATE, -- 替换 CURRENT_TIMESTAMP
         #{taskDesc,jdbcType=VARCHAR},
@@ -177,14 +177,14 @@
         #{retryNum,jdbcType=INTEGER},
         #{attribute,jdbcType=CLOB}, -- 建议使用 CLOB
         #{parameters,jdbcType=CLOB}, -- 建议使用 CLOB
-        #{originRetryNum},
-        #{currentLogId},
-        #{creator},
-        #{executor},
-        #{nextPlanTimeStrategy},
-        #{uniqueKey},
+        #{originRetryNum,jdbcType=INTEGER},
+        #{currentLogId,jdbcType=BIGINT},
+        #{creator,jdbcType=VARCHAR},
+        #{executor,jdbcType=VARCHAR},
+        #{nextPlanTimeStrategy,jdbcType=INTEGER},
+        #{uniqueKey,jdbcType=VARCHAR},
         #{activeDedupKey,jdbcType=VARBINARY},
-        #{maxExecuteTime} -- 添加缺失的字段值
+        #{maxExecuteTime,jdbcType=INTEGER} -- 添加缺失的字段值
         )
     </insert>
 
