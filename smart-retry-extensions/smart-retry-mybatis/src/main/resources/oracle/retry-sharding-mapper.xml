@@ -44,22 +44,6 @@
         #{lastHeartbeat,jdbcType=TIMESTAMP})
     </insert>
 
-    <!-- 方法二：如果坚持使用触发器自动生成ID且MyBatis配置支持 -->
-    <!--
-    <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
-        INSERT INTO retry_sharding (
-            gmt_create,
-            instance_id,
-            status,
-            last_heartbeat)
-        VALUES (
-                SYSDATE,
-                #{instanceId},
-                #{status},
-                #{lastHeartbeat})
-    </insert>
-    -->
-
     <select id="selectByInstanceId"
             parameterType="java.lang.String"
             resultMap="RetryShardingMAP"> <!-- 使用正确的 resultMap ID -->
@@ -80,11 +64,11 @@
         SELECT id FROM (
         SELECT id
         FROM retry_sharding
-        WHERE last_heartbeat &lt; SYSDATE - (#{timeout} / 86400)
+        WHERE last_heartbeat &lt; SYSDATE - (#{timeout,jdbcType=INTEGER} / 86400)
         ORDER BY id
         ) WHERE ROWNUM = 1
         )
-        AND rs.last_heartbeat &lt; SYSDATE - (#{timeout} / 86400)
+        AND rs.last_heartbeat &lt; SYSDATE - (#{timeout,jdbcType=INTEGER} / 86400)
     </update>
 
     <update id="updateLastHeartbeat">

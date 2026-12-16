@@ -284,7 +284,7 @@
     <delete id="deleteById" parameterType="java.lang.Long">
         delete
         from retry_task
-        where id = #{id}
+        where id = #{id,jdbcType=BIGINT}
     </delete>
 
     <!-- 原子认领任务（乐观锁 CAS）。
@@ -328,7 +328,7 @@
             </if>
         where id = #{id,jdbcType=BIGINT}
           and executor = #{executor,jdbcType=VARCHAR}
-          and retry_num = #{retryNum}
+          and retry_num = #{retryNum,jdbcType=INTEGER}
     </update>
 
     <!-- 条件化标记"未注册 taskCode"任务为失败（乐观锁 CAS 守卫）。 -->
@@ -346,7 +346,7 @@
         where id = #{id,jdbcType=BIGINT}
           and status in (0, 3)
           and retry_num &gt;= 1
-          and retry_num = #{retryNum}
+          and retry_num = #{retryNum,jdbcType=INTEGER}
     </update>
 
     <!-- 原子停用计划时间配置无效的任务。守卫 WAITING/FAIL 与原 retry_num。 -->
@@ -376,7 +376,7 @@
             gmt_modified = SYSDATE
         where id = #{id,jdbcType=BIGINT}
           and status = 1
-          and gmt_modified &lt; SYSDATE - (#{timeoutSeconds} / 86400)
+          and gmt_modified &lt; SYSDATE - (#{timeoutSeconds,jdbcType=INTEGER} / 86400)
     </update>
 
     <!-- DELETE BY GMT_CREATE: 重构为 Oracle 兼容语法 -->
@@ -387,15 +387,15 @@
         SELECT id FROM (
             SELECT id
             FROM retry_task
-            WHERE gmt_create &lt; #{gmtCreate}
-            AND status = #{status}
+            WHERE gmt_create &lt; #{gmtCreate,jdbcType=TIMESTAMP}
+            AND status = #{status,jdbcType=TINYINT}
             AND sharding_key IN
             (<foreach collection="shardingKeyList" index="index" separator="," item="shardingKeyTmp">
-                #{shardingKeyTmp}
+                #{shardingKeyTmp,jdbcType=BIGINT}
             </foreach>)
             ORDER BY id
         ) subquery
-        WHERE ROWNUM &lt;= #{limitRows}
+        WHERE ROWNUM &lt;= #{limitRows,jdbcType=INTEGER}
         )
 
 
@@ -408,7 +408,7 @@
         DELETE FROM retry_task
         WHERE id IN
         <foreach collection="ids" item="id" open="(" separator="," close=")">
-            #{id}
+            #{id,jdbcType=BIGINT}
         </foreach>
     </delete>
 

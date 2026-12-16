@@ -68,27 +68,35 @@ class DatabaseMapperConfigurationTest {
 
     @Test
     void oracleWriteStatementsDeclareJdbcTypesForNullableParameters() throws IOException {
-        assertInsertBindingsDeclareJdbcTypes(
+        assertWriteStatementsDeclareJdbcTypes(
                 mapperText("oracle", "retry-task-mapper.xml"),
                 "retry-task-mapper.xml");
-        assertInsertBindingsDeclareJdbcTypes(
+        assertWriteStatementsDeclareJdbcTypes(
                 mapperText("oracle", "retry-sharding-mapper.xml"),
                 "retry-sharding-mapper.xml");
     }
 
-    private void assertInsertBindingsDeclareJdbcTypes(String mapper, String mapperName) {
-        int start = mapper.indexOf("<insert id=\"insert\"");
-        int end = mapper.indexOf("</insert>", start);
-        assertTrue(start >= 0 && end > start, () -> mapperName + " 缺少 insert 语句");
-        String insert = mapper.substring(start, end);
-        java.util.regex.Matcher matcher = java.util.regex.Pattern
-                .compile("#\\{([^}]+)}")
-                .matcher(insert);
-        while (matcher.find()) {
-            String binding = matcher.group(1);
-            assertTrue(binding.contains("jdbcType="),
-                    () -> mapperName + " 的 " + binding + " 未声明 jdbcType，Oracle 绑定 NULL 会报 ORA-17004");
-        }
+    private void assertWriteStatementsDeclareJdbcTypes(String mapper, String mapperName) {
+        java.util.regex.Matcher statements = java.util.regex.Pattern
+                .compile("<(insert|update|delete)\\s+id=\"([^\"]+)\"(.*?)</\\1>", java.util.regex.Pattern.DOTALL)
+                .matcher(mapper);
+        assertTrue(statements.find(), () -> mapperName + " 缺少写入语句");
+        do {
+            String statementBody = statements.group(3);
+            String statementId = statements.group(2);
+            java.util.regex.Matcher bindings = java.util.regex.Pattern
+                    .compile("#\\{([^}]+)}")
+                    .matcher(statementBody);
+            while (bindings.find()) {
+                String binding = bindings.group(1);
+                // <if test="x != null"> 内的绑定只在非空时渲染，MyBatis 不会走 setNull，可豁免
+                boolean guardedByNullTest = statementBody.substring(0, bindings.start())
+                        .matches("(?s).*<if\\s+test=\"[^\"]*!=\\s*null[^\"]*\"\\s*>[^<]*$");
+                assertTrue(binding.contains("jdbcType=") || guardedByNullTest,
+                        () -> mapperName + " 的 " + statementId + " 节点绑定 " + binding
+                                + " 未声明 jdbcType 且不受 null 判断保护，Oracle 绑定 NULL 会报 ORA-17004");
+            }
+        } while (statements.find());
     }
 
     @Test
