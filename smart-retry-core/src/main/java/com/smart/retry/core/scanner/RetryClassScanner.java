@@ -7,10 +7,9 @@ import com.smart.retry.common.model.RetryTaskObject;
 import com.smart.retry.common.scanner.RetryScanner;
 import com.smart.retry.core.cache.RetryCache;
 import org.apache.commons.lang3.StringUtils;
-import org.springframework.aop.support.AopUtils;
+
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.annotation.AnnotationUtils;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.lang.reflect.Method;
 
@@ -56,17 +55,7 @@ public class RetryClassScanner implements RetryScanner {
                 break;
             }
         }
-        /*boolean hasTransactional = targetMethod.isAnnotationPresent(Transactional.class) ||
-                targetMethod.getDeclaringClass().isAnnotationPresent(Transactional.class);
-        Object proxy = bean;
-        if (hasTransactional) {
-            Class<?> beanType = AopUtils.getTargetClass(bean); // 处理代理类获取真实类型
-            proxy = applicationContext.getBean(beanType);
-        }
-        retryTaskObject.withBeanObj(proxy)
-                .withRetryTaskNotify(retryableOnClass.retryTaskNotifies())
-                .withParams(targetMethod.getParameters())
-                .withRetryType(RetryTaskTypeEnum.METHOD);*/
+
         String taskCode = retryableOnClass.taskCode();
         RetryCache.put(taskCode, retryTaskObject);
     }
