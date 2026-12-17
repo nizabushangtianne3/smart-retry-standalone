@@ -35,8 +35,4 @@ public class RetryCache {
         RETRY_CACHE.remove(key);
     }
 
-    public static int retryCount(String key) {
-        return RETRY_CACHE.size();
-    }
-
 }

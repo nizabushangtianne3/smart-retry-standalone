@@ -47,11 +47,6 @@ public class RetryTaskObject implements Serializable {
      */
     private Object[] params;
 
-    /**
-     *
-     */
-    private Class<? extends Throwable>[] includes;
-
     private Class<? extends Throwable>[] excludes;
 
     private Class<? extends IRetryCallback>[] retryCallback;
@@ -90,10 +85,6 @@ public class RetryTaskObject implements Serializable {
     }
     public RetryTaskObject withParams(Object[] params) {
         this.params = params;
-        return this;
-    }
-    public RetryTaskObject withIncludes(Class<? extends Throwable>[] includes) {
-        this.includes = includes;
         return this;
     }
     public RetryTaskObject withExcludes(Class<? extends Throwable>[] excludes) {
@@ -138,14 +129,6 @@ public RetryTaskObject withRetryTaskNotify(Class<? extends RetryTaskNotify>[] re
     public Object[] getParams() {
         return params;
     }
-
-
-
-    public Class<? extends Throwable>[] getIncludes() {
-        return includes;
-    }
-
-
 
     public Class<? extends Throwable>[] getExcludes() {
         return excludes;

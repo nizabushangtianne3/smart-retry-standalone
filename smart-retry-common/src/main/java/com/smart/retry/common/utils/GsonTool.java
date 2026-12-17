@@ -5,11 +5,9 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.TypeAdapter;
 import com.google.gson.reflect.TypeToken;
 
-import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.util.Date;
 import java.util.List;
-import java.util.Map;
 
 /**
  * @author gao.gwq
@@ -62,11 +60,6 @@ public class GsonTool {
         return GSON;
     }
 
-    //获取gson解析器 有空值 解析
-    public static Gson getWriteNullGson() {
-        return GSON_NULL;
-    }
-
     /**
      * 根据对象返回json  过滤空值字段
      */
@@ -82,100 +75,13 @@ public class GsonTool {
     }
 
     /**
-     * 将字符串转化对象
-     *
-     * @param json     源字符串
-     * @param classOfT 目标对象类型
-     * @param <T>
-     * @return
-     */
-    public static <T> T strToJavaBean(String json, Class<T> classOfT) {
-        return GSON.fromJson(json, classOfT);
-    }
-
-    /**
      * 将json转化为对应的实体对象
      * new TypeToken<List<T>>() {}.getType()
      * new TypeToken<Map<String, T>>() {}.getType()
      * new TypeToken<List<Map<String, T>>>() {}.getType()
      */
     public static <T> T fromJson(String json, Type typeOfT) {
-
-
         return GSON.fromJson(json, typeOfT);
-    }
-
-    /**
-     * 转成list
-     *
-     * @param gsonString
-     * @param cls
-     * @return
-     */
-    public static <T> List<T> strToList(String gsonString, Class<T> cls) {
-        return GSON.fromJson(gsonString, new TypeToken<List<T>>() {
-        }.getType());
-    }
-
-    /**
-     * 转成list中有map的
-     *
-     * @param gsonString
-     * @return
-     */
-    public static <T> List<Map<String, T>> strToListMaps(String gsonString) {
-        return GSON.fromJson(gsonString, new TypeToken<List<Map<String, String>>>() {
-        }.getType());
-    }
-
-    /**
-     * 转成map
-     *
-     * @param gsonString
-     * @return
-     */
-    public static <T> Map<String, T> strToMaps(String gsonString) {
-        return GSON.fromJson(gsonString, new TypeToken<Map<String, T>>() {
-        }.getType());
-    }
-
-    /**
-     * json 转成 特定的 rawClass<classOfT> 的Object
-     *
-     * @param json
-     * @param classOfT
-     * @param argClassOfT
-     * @return
-     */
-    public static <T> T fromJson(String json, Class<T> classOfT, Class argClassOfT) {
-
-        Type type = new ParameterizedType4ReturnT(classOfT, new Class[]{argClassOfT});
-        return GSON.fromJson(json, type);
-    }
-
-    public static class ParameterizedType4ReturnT implements ParameterizedType {
-        private final Class raw;
-        private final Type[] args;
-
-        public ParameterizedType4ReturnT(Class raw, Type[] args) {
-            this.raw = raw;
-            this.args = args != null ? args : new Type[0];
-        }
-
-        @Override
-        public Type[] getActualTypeArguments() {
-            return args;
-        }
-
-        @Override
-        public Type getRawType() {
-            return raw;
-        }
-
-        @Override
-        public Type getOwnerType() {
-            return null;
-        }
     }
 
     /**
@@ -186,11 +92,7 @@ public class GsonTool {
      * @return
      */
     public static <T> List<T> fromJsonList(String json, Class<T> classOfT) {
-        return GSON.fromJson(
-                json,
-                new TypeToken<List<T>>() {
-                }.getType()
-        );
+        return GSON.fromJson(json, new TypeToken<List<T>>() {}.getType());
     }
 
 
