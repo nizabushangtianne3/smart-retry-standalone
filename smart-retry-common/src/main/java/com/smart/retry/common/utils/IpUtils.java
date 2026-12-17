@@ -1,6 +1,5 @@
 package com.smart.retry.common.utils;
 
-import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -10,7 +9,6 @@ import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.UnknownHostException;
 import java.util.Enumeration;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -24,11 +22,6 @@ public class IpUtils {
     private static final String ANYHOST_VALUE = "0.0.0.0";
     private static final String LOCALHOST_VALUE = "127.0.0.1";
     private static final Pattern IP_PATTERN = Pattern.compile("\\d{1,3}(\\.\\d{1,3}){3,5}$");
-
-    private static final Pattern IP_PORT_PATTERN = Pattern.compile(
-            "^((http|https)://)((25[0-5]|2[0-4]\\d|1\\d{2}|[1-9]?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1\\d{2}|[1-9]?\\d)(:"
-                    + "([0-9]|[1-9]\\d|[1-9]\\d{2}|[1-9]\\d{3}|[1-5]\\d{4}|6[0-4]\\d{2}|655[0-2]\\d|6553[0-5])$)");
-
     private static volatile InetAddress LOCAL_ADDRESS = null;
 
     // ---------------------- valid ----------------------
@@ -155,7 +148,7 @@ public class IpUtils {
      *
      * @return first valid local IP
      */
-    public static InetAddress getLocalAddress() {
+    private static InetAddress getLocalAddress() {
         if (LOCAL_ADDRESS != null) {
             return LOCAL_ADDRESS;
         }
@@ -165,51 +158,11 @@ public class IpUtils {
     }
 
     /**
-     * 校验ip加端口是否正确
-     * @param ipStr
-     * @return
-     */
-    public static boolean isIPLegal(String ipStr) {
-        if (StringUtils.isEmpty(ipStr)) {
-            return false;
-        }
-        Matcher matcher = IP_PORT_PATTERN.matcher(ipStr);
-        return matcher.find();
-    }
-
-    /**
      * get ip address
      *
      * @return String
      */
     public static String getIp() {
         return getLocalAddress().getHostAddress();
-    }
-
-    /**
-     * get ip:port
-     *
-     * @param port
-     * @return String
-     */
-    public static String getIpPort(int port) {
-        String ip = getIp();
-        return getIpPort(ip, port);
-    }
-
-    public static String getIpPort(String ip, int port) {
-        if (ip == null) {
-            return null;
-        }
-        return ip.concat(":").concat(String.valueOf(port));
-    }
-
-    public static Object[] parseIpPort(String address) {
-        String[] array = address.split(":");
-
-        String host = array[0];
-        int port = Integer.parseInt(array[1]);
-
-        return new Object[] {host, port};
     }
 }
