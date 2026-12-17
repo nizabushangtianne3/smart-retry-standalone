@@ -103,7 +103,6 @@ public class DefaultRetryHandler implements RetryHandler {
     private RetryAttemptContext initRetryAttemptContext() {
         RetryAttemptContext retryAttemptContext = new RetryAttemptContext();
         retryAttemptContext.setMethod(method);
-        //retryAttemptContext.setRetryOccurType(retryable.retryOccurType());
         retryAttemptContext.setExcludes(retryable.exclude());
         retryAttemptContext.setIncludes(retryable.include());
         retryAttemptContext.setRetryOccurType(retryable.occurType());

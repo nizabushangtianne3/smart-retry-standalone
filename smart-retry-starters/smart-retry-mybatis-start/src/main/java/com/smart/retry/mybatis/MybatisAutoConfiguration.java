@@ -65,7 +65,6 @@ public class MybatisAutoConfiguration extends CommonConfiguration
     @Bean
     public MapperScannerConfigurer smartRetryMapperScannerConfigurer() {
         MapperScannerConfigurer scannerConfigurer = new MapperScannerConfigurer();
-        //scannerConfigurer.setSqlSessionFactory(smartRetrySqlSessionFactory);
         scannerConfigurer.setSqlSessionFactoryBeanName("smartRetrySqlSessionFactory"); // 设置 SqlSessionFactoryBean 的名称
         scannerConfigurer.setBasePackage("com.smart.retry.mybatis.dao"); // 设置你的 mapper 接口所在的包
         return scannerConfigurer;

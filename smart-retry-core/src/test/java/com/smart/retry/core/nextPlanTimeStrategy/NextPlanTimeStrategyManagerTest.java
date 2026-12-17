@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import java.util.Date;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -109,6 +110,43 @@ class NextPlanTimeStrategyManagerTest {
         long after = System.currentTimeMillis();
         assertTrue(nextTime.getTime() >= before + 1_000L);
         assertTrue(nextTime.getTime() <= after + 1_000L);
+    }
+
+    @Test
+    void unknownStrategyCode_fallsBackToFixedIntervalInsteadOfFailing() {
+        RetryTask task = task(NextPlanTimeStrategyEnum.FIXED, 180);
+        task.setNextPlanTimeStrategy(999);
+
+        assertNull(NextPlanTimeStrategyEnum.getByCode(999),
+                "无效策略码必须解析为 null，才能由 nextTime 走 FIXED 兜底");
+        assertEquals(CURRENT_TIME + 180_000L, nextTime(task).getTime(),
+                "无效策略码不能抛异常，应按 FIXED 计算，避免历史任务彻底卡死");
+    }
+
+    @Test
+    void missingNextPlanTime_rejectsInsteadOfSchedulingFromNull() {
+        RetryTask task = task(NextPlanTimeStrategyEnum.FIXED, 60);
+        task.setNextPlanTime(null);
+
+        assertThrows(RetryException.class, () -> NextPlanTimeStrategyManager.nextTime(task, 1L));
+    }
+
+    @Test
+    void missingIntervalSecond_rejectsInsteadOfUnboxingNull() {
+        RetryTask task = task(NextPlanTimeStrategyEnum.FIXED, 60);
+        task.setIntervalSecond(null);
+
+        assertThrows(RetryException.class, () -> NextPlanTimeStrategyManager.nextTime(task, 1L),
+                "intervalSecond 为 null 必须先被校验拒绝，不能让它走到 Math.multiplyExact 拆箱 NPE");
+    }
+
+    @Test
+    void nonPositiveIntervalSecond_rejectsInsteadOfSchedulingInThePast() {
+        RetryTask task = task(NextPlanTimeStrategyEnum.FIXED, 60);
+        task.setIntervalSecond(0);
+
+        assertThrows(RetryException.class, () -> NextPlanTimeStrategyManager.nextTime(task, 1L),
+                "intervalSecond <= 0 会算出过去或当前时刻，造成失败任务立即重试");
     }
 
     private static RetryTask task(NextPlanTimeStrategyEnum strategy, int intervalSecond) {

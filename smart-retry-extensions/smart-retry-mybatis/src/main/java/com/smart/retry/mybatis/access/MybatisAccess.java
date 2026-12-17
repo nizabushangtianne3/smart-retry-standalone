@@ -52,16 +52,7 @@ public class MybatisAccess implements RetryTaskAccess {
         Date deadTaskTime = new Date(currentTime - maxExecuteTime * 1000L);
 
         List<RetryTaskDO> retryTaskDOS = retryTaskRepo.listAllDeadTask(deadTaskTime);
-        if (CollectionUtils.isEmpty(retryTaskDOS)) {
-            return Collections.emptyList();
-        }
-        List<RetryTask> retryTasks = new ArrayList<>(retryTaskDOS.size());
-        for (RetryTaskDO retryTask : retryTaskDOS) {
-            RetryTask retryTaskDo = new RetryTask();
-            copyPersistenceFields(retryTask, retryTaskDo);
-            retryTasks.add(retryTaskDo);
-        }
-        return retryTasks;
+        return toRetryTasks(retryTaskDOS);
     }
 
 
@@ -77,16 +68,7 @@ public class MybatisAccess implements RetryTaskAccess {
     @Override
     public List<RetryTask> listRetryTask() {
         List<RetryTaskDO> retryTaskDOS = retryTaskRepo.listAllWaitingRetryTask();
-        if (CollectionUtils.isEmpty(retryTaskDOS)) {
-            return Collections.emptyList();
-        }
-        List<RetryTask> retryTasks = new ArrayList<>(retryTaskDOS.size());
-        for (RetryTaskDO retryTask : retryTaskDOS) {
-            RetryTask retryTaskDo = new RetryTask();
-            copyPersistenceFields(retryTask, retryTaskDo);
-            retryTasks.add(retryTaskDo);
-        }
-        return retryTasks;
+        return toRetryTasks(retryTaskDOS);
     }
 
     @Override
@@ -99,16 +81,7 @@ public class MybatisAccess implements RetryTaskAccess {
                                               Long cursorId, int limit) {
         List<RetryTaskDO> retryTaskDOS = retryTaskRepo.listAllWaitingRetryTaskAfter(
                 maxNextPlanTime, cursorNextPlanTime, cursorId, limit);
-        if (CollectionUtils.isEmpty(retryTaskDOS)) {
-            return Collections.emptyList();
-        }
-        List<RetryTask> retryTasks = new ArrayList<>(retryTaskDOS.size());
-        for (RetryTaskDO retryTask : retryTaskDOS) {
-            RetryTask retryTaskDo = new RetryTask();
-            copyPersistenceFields(retryTask, retryTaskDo);
-            retryTasks.add(retryTaskDo);
-        }
-        return retryTasks;
+        return toRetryTasks(retryTaskDOS);
     }
 
     @Override
@@ -130,6 +103,19 @@ public class MybatisAccess implements RetryTaskAccess {
             copyPersistenceFields(retryTaskDO, retryTask);
         }
         return taskId;
+    }
+
+    private static List<RetryTask> toRetryTasks(List<RetryTaskDO> retryTaskDOS) {
+        if (CollectionUtils.isEmpty(retryTaskDOS)) {
+            return Collections.emptyList();
+        }
+        List<RetryTask> retryTasks = new ArrayList<>(retryTaskDOS.size());
+        for (RetryTaskDO retryTask : retryTaskDOS) {
+            RetryTask retryTaskDo = new RetryTask();
+            copyPersistenceFields(retryTask, retryTaskDo);
+            retryTasks.add(retryTaskDo);
+        }
+        return retryTasks;
     }
 
     // 数据库中的可空数值必须转换为运行时的 primitive 缺省值，避免拆箱 NPE；
