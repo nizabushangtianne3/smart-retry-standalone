@@ -60,6 +60,7 @@ class RetryMethodResolutionTest {
         container.destroy();
         RetryCache.getAll().clear();
         RetryTaskCache.clear();
+        ShardingContextHolder.initShardingIndex(Collections.emptyList());
     }
 
     /**

@@ -59,6 +59,7 @@ class RemoteRetryerTest {
         TransactionSynchronizationManager.setActualTransactionActive(false);
         container.destroy();
         RetryTaskCache.clear();
+        ShardingContextHolder.initShardingIndex(Collections.emptyList());
     }
 
     /**
