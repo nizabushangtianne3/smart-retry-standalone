@@ -99,17 +99,25 @@
                       原先这里还有 **/NotifyTest.java —— 它是 RetryTaskNotify 的
                       fixture 实现而非测试，只因名字匹配默认的 **/*Test.java 被扫到。
                       已改名为 NotifyProbe，命名触发的误匹配从根上消失，排除项随之移除。
-                      - *IT.java：真实数据库集成测试，CI 另有 real-database 作业。
+                      - *IT.java。真实数据库集成测试，运行时需要外部库；
+                        CI 的 real-database 作业只跑 -Dtest=ActiveDedupRealDatabaseTest（smart-retry-mybatis 模块），不覆盖本模块的 *IT。
                       - DelayQueueIntegrationTest / DelayQueueSchedulingTest /
-                        InvokeTaskTest：真实的 Spring 集成测试，靠
+                        InvokeTaskTest。真实的 Spring 集成测试，靠
                         @SpringBootTest(SmartTestApplication) 起完整容器 +
-                        本地 MySQL（src/test/resources/application.properties）。
-                        塞进单测流会让 clean test 变慢并依赖外部数据库，是设计意图。
+                        本地 MySQL；src/test/resources/application.properties 指向
+                        127.0.0.1:3306/retry_task，本机无 3306 监听时启动即失败。
+                        CI 也不覆盖它们（real-database 作业只跑 ActiveDedupRealDatabaseTest），
+                        所以它们实际上既不进 clean test、也不被任何作业执行。
+                        若要把它们变成真正的门禁，需要给 Docker 里的 MySQL 启动容器
+                        并把 application.properties 改成可注入；否则就是只存在于磁盘上、
+                        没有任何人跑的代码。
 
                       ComprehensiveIntegrationTest 与 MybatisTest 原先也在这里，
                       已于本轮删除：前者整章被块注释且指向已删 API
                       （SimpleContainer.getInMemoryTaskCount / getDelayQueueSize），
-                      后者 7 个用例 0 断言、sleep 合计约 27000 秒，从未作为测试工作过。
+                        后者 7 个用例 0 断言、sleep 合计约 27000 秒，从未作为测试工作过。
+                        另：DelayQueueIntegrationTest 里还有一个零断言用例（testMultipleTasksConcurrent，建 1000 个任务后只跑 TimeUnit.SECONDS.sleep(10000)），
+                        已删除，否则它就是 27000 秒的另一个来源。
                       排除项只保留「有理由不在这里跑」的类，不要再往里加死代码。
                     -->
                     <excludes>

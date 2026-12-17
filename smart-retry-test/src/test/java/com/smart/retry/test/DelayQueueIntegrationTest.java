@@ -7,7 +7,6 @@ import org.junit.Assert;
 import org.junit.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
-import java.util.Random;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -33,45 +32,6 @@ public class DelayQueueIntegrationTest extends AbstractTest {
 
     @Autowired
     private TestRetryListener testRetryListener;
-
-    // ======================== 多任务并发测试 ========================
-
-    /**
-     * 验证多个任务并发创建后，全部能按时执行完成
-     */
-    @Test
-    public void testMultipleTasksConcurrent() throws Exception {
-        int taskCount = 1000;
-        //multiTaskListener.reset(taskCount);
-
-        long startTime = System.currentTimeMillis();
-
-        for (int i = 0; i < taskCount; i++) {
-            RetryTaskBuilder<TestParam> builder = RetryTaskBuilder.of();
-            builder.withTaskCode("test-multi-task");
-            TestParam testParam = new TestParam();
-            testParam.setValue("concurrent-task-" + i);
-            testParam.setIndex(i);
-            builder.withParam(testParam);
-            builder.withRetryNum(3);
-            Random random = new Random();
-
-            builder.withDelaySecond(3);
-            builder.withIntervalSecond(5);
-            builder.withNextPlanTimeStrategy(NextPlanTimeStrategyEnum.FIXED);
-
-            retryTaskOperator.createTask(builder);
-            //TimeUnit.SECONDS.sleep(15);
-        }
-
-       // boolean allExecuted = multiTaskListener.awaitExecution(30, TimeUnit.SECONDS);
-        long elapsed = System.currentTimeMillis() - startTime;
-
-        //Assert.assertTrue("所有 " + taskCount + " 个并发任务应全部执行完成", allExecuted);
-       // Assert.assertTrue("并发任务应在 20s 内全部完成，实际: " + elapsed + "ms", elapsed < 20000);
-
-        TimeUnit.SECONDS.sleep(10000);
-    }
 
     // ======================== 失败重试测试 ========================
 
