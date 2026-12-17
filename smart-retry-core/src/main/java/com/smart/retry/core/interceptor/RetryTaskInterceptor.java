@@ -23,8 +23,6 @@ public class RetryTaskInterceptor implements IntroductionInterceptor {
     public Object invoke(MethodInvocation methodInvocation) throws Throwable {
         RetryHandler retryHandler = new DefaultRetryHandler(retryConfiguration,methodInvocation);
         return retryHandler.retryHandler();
-
-        //RetryConfiguration retryConfiguration = methodInvocation.getThis().getClass().getAnnotation(RetryConfiguration.class);
     }
 
     @Override

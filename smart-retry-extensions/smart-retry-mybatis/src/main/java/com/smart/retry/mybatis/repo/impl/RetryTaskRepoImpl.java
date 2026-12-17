@@ -268,7 +268,6 @@ public class RetryTaskRepoImpl implements RetryTaskRepo {
             return Lists.newArrayList();
         }
         long currentTime = System.currentTimeMillis();
-        //Date deadTaskTime = new Date(currentTime - maxExecuteTime * 1000);
         query.setDeadTaskTime(deadTaskTime);
         query.setTimeoutSeconds(deadTimeoutSeconds(deadTaskTime, currentTime));
         query.setShardingKeyList(shardingKeyList);
