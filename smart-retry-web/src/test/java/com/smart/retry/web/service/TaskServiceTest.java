@@ -27,9 +27,11 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -175,14 +177,54 @@ class TaskServiceTest {
         assertEquals(409, failure.getCode());
     }
 
+    /**
+     * 任一条处于 RUNNING 就必须整批拒绝，且错误信息带上具体 id。
+     *
+     * <p>本条曾被写成「假覆盖」：只 stub 了 batchDeleteByIds 返回 1，
+     * selectById 未 stub（返回 null），于是逐条循环全部跳过，实际走的是
+     * 「deleted != ids.size()」兜底路径 —— 与它在方法名里声称的
+     * 「RUNNING 拒绝」不是同一件事。把产品里的 RUNNING 前置检查整段删掉，
+     * 旧写法不会报红（2026-12-18 实测）。所以这里必须显式 stub selectById。
+     */
     @Test
     void batchDeleteWhenAnyTaskIsRunningRejectsWholeBatch() {
-        when(taskDao.batchDeleteByIds(any())).thenReturn(1);
+        when(taskDao.selectById(1L)).thenReturn(task(RetryTaskStatus.WAITING.getCode(), 1));
+        RetryTaskDO running = task(RetryTaskStatus.RUNNING.getCode(), 1);
+        running.setId(2L);
+        when(taskDao.selectById(2L)).thenReturn(running);
+        when(taskDao.batchDeleteByIds(any())).thenReturn(2);
 
         BusinessException failure = assertThrows(BusinessException.class,
                 () -> service.batchDeleteTasks(Arrays.asList(1L, 2L)));
 
         assertEquals(409, failure.getCode());
+        assertTrue(failure.getMessage().contains("2"),
+                () -> "错误信息必须指出具体哪个任务在执行中，不能只给笼统的批量失败");
+        verify(taskDao, never()).batchDeleteByIds(any());
+    }
+
+    /**
+     * RUNNING 检查必须按调用方给的 id 顺序走，报的是第一个撞见的那个 id。
+     *
+     * <p>只守「有没有抛 409」的话，实现改成按 map 迭代顺序、或干脆报最后一个 id
+     * 都不会被发现；而错误信息是运维唯一能用来定位任务的线索。
+     */
+    @Test
+    void batchDeleteRunningCheckReportsFirstRunningIdInRequestOrder() {
+        when(taskDao.selectById(1L)).thenReturn(task(RetryTaskStatus.WAITING.getCode(), 1));
+        RetryTaskDO firstRunning = task(RetryTaskStatus.RUNNING.getCode(), 1);
+        RetryTaskDO secondRunning = task(RetryTaskStatus.RUNNING.getCode(), 1);
+        secondRunning.setId(3L);
+        when(taskDao.selectById(2L)).thenReturn(firstRunning);
+        when(taskDao.selectById(3L)).thenReturn(secondRunning);
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> service.batchDeleteTasks(Arrays.asList(1L, 2L, 3L)));
+
+        assertTrue(failure.getMessage().contains("2"),
+                () -> "必须报请求顺序里第一个 RUNNING 的 id，而不是最后一个");
+        assertFalse(failure.getMessage().contains("3"),
+                () -> "不得把后续的 RUNNING id 一并报出来，掩盖真正第一个撞见的那条");
     }
 
     /**

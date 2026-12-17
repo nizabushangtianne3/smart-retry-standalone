@@ -90,43 +90,40 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
+                    <!--
+                      为什么这些类不进 clean test（别误判为「待救活的死测试」）：
+
+                      - AbstractTest / NotifyTest：基类与通知 fixture，不是测试类，
+                        只因名字匹配 surefire 默认的 **/*Test.java 才被扫到。
+                      - *IT.java：真实数据库集成测试，CI 另有 real-database 作业。
+                      - DelayQueueIntegrationTest / DelayQueueSchedulingTest /
+                        InvokeTaskTest：真实的 Spring 集成测试，靠
+                        @SpringBootTest(SmartTestApplication) 起完整容器 +
+                        本地 MySQL（src/test/resources/application.properties）。
+                        塞进单测流会让 clean test 变慢并依赖外部数据库，是设计意图。
+
+                      ComprehensiveIntegrationTest 与 MybatisTest 原先也在这里，
+                      已于本轮删除：前者整章被块注释且指向已删 API
+                      （SimpleContainer.getInMemoryTaskCount / getDelayQueueSize），
+                      后者 7 个用例 0 断言、sleep 合计约 27000 秒，从未作为测试工作过。
+                      排除项只保留「有理由不在这里跑」的类，不要再往里加死代码。
+                    -->
                     <excludes>
                         <exclude>**/AbstractTest.java</exclude>
                         <exclude>**/NotifyTest.java</exclude>
                         <exclude>**/*IT.java</exclude>
-                        <exclude>**/ComprehensiveIntegrationTest.java</exclude>
                         <exclude>**/DelayQueueIntegrationTest.java</exclude>
                         <exclude>**/DelayQueueSchedulingTest.java</exclude>
                         <exclude>**/InvokeTaskTest.java</exclude>
-                        <exclude>**/MybatisTest.java</exclude>
                     </excludes>
                 </configuration>
             </plugin>
         </plugins>
     </build>
 
-    <profiles>
-        <profile>
-            <id>mysql-integration</id>
-            <build>
-                <plugins>
-                    <plugin>
-                        <groupId>org.apache.maven.plugins</groupId>
-                        <artifactId>maven-surefire-plugin</artifactId>
-                        <configuration>
-                            <includes>
-                                <include>**/*Test.java</include>
-                                <include>**/*IT.java</include>
-                            </includes>
-                            <excludes combine.self="override">
-                                <exclude>**/AbstractTest.java</exclude>
-                                <exclude>**/NotifyTest.java</exclude>
-                            </excludes>
-                        </configuration>
-                    </plugin>
-                </plugins>
-            </build>
-        </profile>
-    </profiles>
+    <!-- 原有一个 mysql-integration profile，它放行了这些 Spring 集成测试，
+         但全仓没有任何地方激活它（CI 不激活、无脚本/文档调用），
+         且它放行的类里有编译不过和零断言的 —— 属于制造「这些测试可以跑」
+         假象的死 profile，已删除。真实数据库集成由 CI 的 real-database 作业覆盖。 -->
 
 </project>
