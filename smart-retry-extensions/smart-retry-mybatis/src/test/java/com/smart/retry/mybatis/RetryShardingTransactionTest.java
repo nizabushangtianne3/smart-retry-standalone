@@ -21,6 +21,7 @@ import java.sql.ResultSet;
 import java.sql.Statement;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RetryShardingTransactionTest {
 
@@ -84,6 +85,63 @@ class RetryShardingTransactionTest {
             result.next();
             assertEquals("new-owner", result.getString(1));
             assertEquals(1, result.getInt(2));
+        }
+    }
+
+    /**
+     * 超时窗口本身必须生效，而不只是「60 秒前的心跳会被接管」。
+     *
+     * 背景：Oracle 的 {@code SYSDATE - (? / 86400)} 曾因 H2 的整型除法被整除成 0，
+     * 使窗口恒等于 SYSDATE——任何更新的行都算已超时。上面的用例把行推成 60 秒前，
+     * 恰好掩盖了这个缺口。本用例把行留在 1 秒前（窗口为 30 秒，必须保留），
+     * 并推成 60 秒前（窗口为 30 秒，必须接管），两个方向互相印证。
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"mysql", "postgresql", "oracle"})
+    void scrambleHonoursConfiguredTimeoutWindow(String database) throws Exception {
+        try (Connection connection = dataSource.getConnection();
+             Statement statement = connection.createStatement()) {
+            if ("oracle".equals(database)) {
+                statement.execute("SET MODE Oracle");
+            }
+            statement.execute("CREATE TABLE retry_sharding ("
+                    + "id BIGINT PRIMARY KEY, gmt_create TIMESTAMP, creator_id VARCHAR(128),"
+                    + "instance_id VARCHAR(128), status INT, last_heartbeat TIMESTAMP)");
+            statement.execute("INSERT INTO retry_sharding VALUES (0, CURRENT_TIMESTAMP,"
+                    + " 'old-owner', 'old-owner', 1, DATEADD('SECOND', -60, CURRENT_TIMESTAMP))");
+            statement.execute("INSERT INTO retry_sharding VALUES (1, CURRENT_TIMESTAMP,"
+                    + " 'old-owner', 'old-owner', 1, DATEADD('SECOND', -1, CURRENT_TIMESTAMP))");
+        }
+        Configuration configuration;
+        try (Reader config = org.apache.ibatis.io.Resources.getResourceAsReader(
+                "smart-mybatis-config-" + database + ".xml")) {
+            configuration = new org.apache.ibatis.builder.xml.XMLConfigBuilder(config).parse();
+        }
+        configuration.addInterceptor(new H2DialectSqlPlugin());
+        configuration.setEnvironment(new Environment(
+                "test", new SpringManagedTransactionFactory(), dataSource));
+        SqlSessionFactory factory = new SqlSessionFactoryBuilder().build(configuration);
+        RetryShardingDao dao = new SqlSessionTemplate(factory).getMapper(RetryShardingDao.class);
+
+        assertEquals(1, dao.scrambleDeadSharding("new-owner", 1, 30),
+                "心跳 60 秒前、超时窗口 30 秒时必须被接管");
+        assertEquals(0, dao.scrambleDeadSharding("other-owner", 1, 30),
+                "心跳 1 秒前、超时窗口 30 秒时必须保留：窗口若被抹平成 0 会误判为已超时");
+
+        try (Connection connection = dataSource.getConnection();
+             Statement statement = connection.createStatement();
+             ResultSet result = statement.executeQuery(
+                     "SELECT instance_id FROM retry_sharding WHERE id = 1")) {
+            assertTrue(result.next());
+            assertEquals("old-owner", result.getString(1), "未超时的分片不得被接管");
+        }
+
+        try (Connection connection = dataSource.getConnection();
+             Statement statement = connection.createStatement();
+             ResultSet result = statement.executeQuery(
+                     "SELECT instance_id FROM retry_sharding WHERE id = 0")) {
+            assertTrue(result.next());
+            assertEquals("new-owner", result.getString(1), "已超时的分片必须被接管");
         }
     }
 
