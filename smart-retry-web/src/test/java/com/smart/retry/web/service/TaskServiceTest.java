@@ -191,7 +191,7 @@ class TaskServiceTest {
         when(taskDao.selectById(1L)).thenReturn(task(RetryTaskStatus.WAITING.getCode(), 1));
         RetryTaskDO running = task(RetryTaskStatus.RUNNING.getCode(), 1);
         running.setId(2L);
-        when(taskDao.selectById(2L)).thenReturn(running);
+        when(taskDao.selectByIds(Arrays.asList(1L, 2L))).thenReturn(Arrays.asList(task2(1L), running));
         when(taskDao.batchDeleteByIds(any())).thenReturn(2);
 
         BusinessException failure = assertThrows(BusinessException.class,
@@ -211,12 +211,12 @@ class TaskServiceTest {
      */
     @Test
     void batchDeleteRunningCheckReportsFirstRunningIdInRequestOrder() {
-        when(taskDao.selectById(1L)).thenReturn(task(RetryTaskStatus.WAITING.getCode(), 1));
         RetryTaskDO firstRunning = task(RetryTaskStatus.RUNNING.getCode(), 1);
+        firstRunning.setId(2L);
         RetryTaskDO secondRunning = task(RetryTaskStatus.RUNNING.getCode(), 1);
         secondRunning.setId(3L);
-        when(taskDao.selectById(2L)).thenReturn(firstRunning);
-        when(taskDao.selectById(3L)).thenReturn(secondRunning);
+        when(taskDao.selectByIds(Arrays.asList(1L, 2L, 3L)))
+                .thenReturn(Arrays.asList(task2(1L), firstRunning, secondRunning));
 
         BusinessException failure = assertThrows(BusinessException.class,
                 () -> service.batchDeleteTasks(Arrays.asList(1L, 2L, 3L)));
@@ -259,11 +259,15 @@ class TaskServiceTest {
         for (long i = 1L; i <= 1000L; i++) {
             ids.add(i);
         }
+        // 1000 条全都不在库里：与"逐个 selectById 返回 null"等价，全靠
+        // deleted == ids.size() 兜底通过 —— 这条路径本来就允许 id 不存在。
+        when(taskDao.selectByIds(anyList())).thenReturn(Collections.emptyList());
         when(taskDao.batchDeleteByIds(any())).thenReturn(1000);
 
         service.batchDeleteTasks(ids);
 
-        verify(taskDao, times(1000)).selectById(anyLong());
+        verify(taskDao, times(1)).selectByIds(ids);
+        verify(taskDao, never()).selectById(anyLong());
         verify(taskDao).batchDeleteByIds(ids);
     }
 
@@ -465,6 +469,16 @@ class TaskServiceTest {
         assertEquals(2, options.size());
         verify(shardingDao).selectShardingOptions();
         verify(shardingDao, never()).selectAllWithPage(anyInt(), anyInt(), any(), any());
+    }
+
+    /**
+     * 与 {@link #task(int, int)} 相同，但 id 可取任意值 —— 批量查询的
+     * fixture 需要多个不同 id 的行。
+     */
+    private RetryTaskDO task2(long id) {
+        RetryTaskDO t = task(RetryTaskStatus.WAITING.getCode(), 1);
+        t.setId(id);
+        return t;
     }
 
     private DuplicateKeyException activeDedupConflict() {

@@ -35,6 +35,14 @@ public interface RetryTaskDao {
     RetryTaskDO selectById(Long id);
 
     /**
+     * 按 id 集合一次查出多条，避免调用方为 N 个 id 打 N 次 {@link #selectById}。
+     *
+     * <p>只返回库里存在的行，条数可能少于 ids：调用方需要按请求顺序再过滤一次，
+     * 不要把「返回条数 != ids.size()」当成校验条件。
+     */
+    List<RetryTaskDO> selectByIds(@Param("ids") List<Long> ids);
+
+    /**
      * 删除任务
      */
     int deleteById(Long id);

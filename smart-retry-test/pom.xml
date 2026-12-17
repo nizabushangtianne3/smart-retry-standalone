@@ -93,8 +93,12 @@
                     <!--
                       为什么这些类不进 clean test（别误判为「待救活的死测试」）：
 
-                      - AbstractTest / NotifyTest：基类与通知 fixture，不是测试类，
-                        只因名字匹配 surefire 默认的 **/*Test.java 才被扫到。
+                      - AbstractTest：测试基类，本身没有 @Test，只因名字匹配
+                        surefire 默认的 **/*Test.java 才被扫到。
+
+                      原先这里还有 **/NotifyTest.java —— 它是 RetryTaskNotify 的
+                      fixture 实现而非测试，只因名字匹配默认的 **/*Test.java 被扫到。
+                      已改名为 NotifyProbe，命名触发的误匹配从根上消失，排除项随之移除。
                       - *IT.java：真实数据库集成测试，CI 另有 real-database 作业。
                       - DelayQueueIntegrationTest / DelayQueueSchedulingTest /
                         InvokeTaskTest：真实的 Spring 集成测试，靠
@@ -110,7 +114,6 @@
                     -->
                     <excludes>
                         <exclude>**/AbstractTest.java</exclude>
-                        <exclude>**/NotifyTest.java</exclude>
                         <exclude>**/*IT.java</exclude>
                         <exclude>**/DelayQueueIntegrationTest.java</exclude>
                         <exclude>**/DelayQueueSchedulingTest.java</exclude>

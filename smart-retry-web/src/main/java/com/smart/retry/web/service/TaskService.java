@@ -303,9 +303,21 @@ public class TaskService {
             throw new BusinessException(400, "任务ID不能为空或重复");
         }
         
-        // 检查是否有执行中的任务
+        // 检查是否有执行中的任务。
+        //
+        // 一次 selectByIds 拿全量，再按调用方给的 ids 顺序遍历：
+        // - 不存在的 id 在 map 里取不到，行为与原先 selectById 返回 null 一致，
+        //   仍交给下面 deleted != ids.size() 兜底抛 409，不新增校验条件。
+        // - 按 ids 顺序遍历，报的仍是请求顺序里第一个 RUNNING 的 id，
+        //   那是运维唯一能用来定位任务的线索。
+        // - 不把 rows.size() != ids.size() 当校验：那会把"id 不存在"从兜底路径
+        //   提前暴露，改变可观察行为。
+        Map<Long, RetryTaskDO> tasksById = new HashMap<>();
+        for (RetryTaskDO taskDO : retryTaskDao.selectByIds(ids)) {
+            tasksById.put(taskDO.getId(), taskDO);
+        }
         for (Long id : ids) {
-            RetryTaskDO taskDO = retryTaskDao.selectById(id);
+            RetryTaskDO taskDO = tasksById.get(id);
             if (taskDO != null && RetryTaskStatus.RUNNING.getCode().equals(taskDO.getStatus())) {
                 throw new BusinessException(409, "任务ID " + id + " 正在执行中，无法删除");
             }

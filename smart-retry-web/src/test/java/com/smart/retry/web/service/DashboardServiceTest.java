@@ -101,4 +101,29 @@ class DashboardServiceTest {
         assertTrue(dashboard.getDeadLetterTrend().isEmpty(),
                 () -> "没有时间标签的桶不能进趋势图，否则前端会画出无标签的点");
     }
+
+    /**
+     * task_code 为 NULL 的积压行必须整体剔除。
+     *
+     * <p>DDL 是 DEFAULT NULL，只有 web Controller 的 @NotBlank 保证非空；
+     * 历史数据与其他写入路径能产出 NULL。null 作 Map key 会让前端
+     * {@code Object.entries(backlog)} 得到 name=null 的类目 ——
+     * 与死信趋势的 null 刻度同型：不报错，只是图错位。
+     */
+    @Test
+    void backlogByTypeDropsNullTaskCode() {
+        Map<String, Object> badBucket = new HashMap<>();
+        badBucket.put("taskCode", null);
+        badBucket.put("count", 2L);
+        Map<String, Object> goodBucket = new HashMap<>();
+        goodBucket.put("taskCode", "orders");
+        goodBucket.put("count", 5L);
+        when(taskDao.countTaskBacklogByType()).thenReturn(Arrays.asList(badBucket, goodBucket));
+
+        DashboardVO dashboard = service.getDashboardData();
+
+        assertEquals(1, dashboard.getTaskBacklogByType().size(),
+                () -> "task_code 为 NULL 的桶必须剔除，不得让 null 当 Map key 流到前端");
+        assertEquals(5L, dashboard.getTaskBacklogByType().get("orders"));
+    }
 }

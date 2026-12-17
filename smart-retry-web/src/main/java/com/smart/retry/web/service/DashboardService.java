@@ -82,6 +82,13 @@ public class DashboardService {
         Map<String, Long> backlogMap = new HashMap<>();
         for (Map<String, Object> item : backlogByType) {
             String taskCode = (String) item.get("taskCode");
+            if (taskCode == null) {
+                // task_code 在 DDL 是 DEFAULT NULL（doc/smart_retry_mysql.sql），
+                // 只有 web Controller 的 @NotBlank 保证非空；历史数据或其他写入
+                // 路径可以产出 NULL 行。null 作 Map key 会让前端 Object.entries
+                // 得到 name=null 的类目，与死信趋势的 null 刻度是同型错位。
+                continue;
+            }
             Number count = (Number) item.get("count");
             backlogMap.put(taskCode, count != null ? count.longValue() : 0L);
         }
