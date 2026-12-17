@@ -15,17 +15,11 @@ public class RetryTaskQuery {
     private String taskCode;
     private String taskDesc;
     private Integer intervalSecond;
-    private Date delayTime;
     private Date nextPlanTime;
     private Integer retryNum;
     private Date minNextPlanTime;
     private Date maxNextPlanTime;
-    private Integer minRetryNum;
-    private Integer maxRetryNum;
-    private Date deadTaskTime;
     private Integer originRetryNum;
-    private Integer minOriginRetryNum;
-    private Integer maxOriginRetryNum;
     private String creator;
     private String uniqueKey;
     private byte[] activeDedupKey;
@@ -96,14 +90,6 @@ public class RetryTaskQuery {
         this.intervalSecond = intervalSecond;
     }
 
-    public Date getDelayTime() {
-        return delayTime;
-    }
-
-    public void setDelayTime(Date delayTime) {
-        this.delayTime = delayTime;
-    }
-
     public Date getNextPlanTime() {
         return nextPlanTime;
     }
@@ -136,52 +122,12 @@ public class RetryTaskQuery {
         this.maxNextPlanTime = maxNextPlanTime;
     }
 
-    public Integer getMinRetryNum() {
-        return minRetryNum;
-    }
-
-    public void setMinRetryNum(Integer minRetryNum) {
-        this.minRetryNum = minRetryNum;
-    }
-
-    public Integer getMaxRetryNum() {
-        return maxRetryNum;
-    }
-
-    public void setMaxRetryNum(Integer maxRetryNum) {
-        this.maxRetryNum = maxRetryNum;
-    }
-
-    public Date getDeadTaskTime() {
-        return deadTaskTime;
-    }
-
-    public void setDeadTaskTime(Date deadTaskTime) {
-        this.deadTaskTime = deadTaskTime;
-    }
-
     public Integer getOriginRetryNum() {
         return originRetryNum;
     }
 
     public void setOriginRetryNum(Integer originRetryNum) {
         this.originRetryNum = originRetryNum;
-    }
-
-    public Integer getMinOriginRetryNum() {
-        return minOriginRetryNum;
-    }
-
-    public void setMinOriginRetryNum(Integer minOriginRetryNum) {
-        this.minOriginRetryNum = minOriginRetryNum;
-    }
-
-    public Integer getMaxOriginRetryNum() {
-        return maxOriginRetryNum;
-    }
-
-    public void setMaxOriginRetryNum(Integer maxOriginRetryNum) {
-        this.maxOriginRetryNum = maxOriginRetryNum;
     }
 
     public String getCreator() {
@@ -256,3 +202,5 @@ public class RetryTaskQuery {
         this.limit = limit;
     }
 }
+
+
