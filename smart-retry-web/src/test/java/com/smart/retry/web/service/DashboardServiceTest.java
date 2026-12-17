@@ -13,6 +13,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -125,5 +126,106 @@ class DashboardServiceTest {
         assertEquals(1, dashboard.getTaskBacklogByType().size(),
                 () -> "task_code 为 NULL 的桶必须剔除，不得让 null 当 Map key 流到前端");
         assertEquals(5L, dashboard.getTaskBacklogByType().get("orders"));
+    }
+
+    /**
+     * countTaskStatusDistribution 的映射契约：status 作 key、count 作 value。
+     *
+     * <p>SQL 是 GROUP BY status，DDL 三方言都是 status NOT NULL
+     * （doc/smart_retry_mysql.sql:45 TINYINT NOT NULL、pg/oracle 同），
+     * 所以这里刻意不去补「status 为 null 就跳过」的防御——那在本仓是无效代码。
+     * 这条用例守的是既有映射本身不为空、且把 count 收敛成 Long。
+     */
+    @Test
+    void statusDistributionMapsStatusCodeToCount() {
+        Map<String, Object> waiting = new HashMap<>();
+        waiting.put("status", 0);
+        waiting.put("count", 3L);
+        Map<String, Object> running = new HashMap<>();
+        running.put("status", 1);
+        running.put("count", 1L);
+        when(taskDao.countTaskStatusDistribution()).thenReturn(Arrays.asList(waiting, running));
+
+        DashboardVO dashboard = service.getDashboardData();
+
+        verify(taskDao).countTaskStatusDistribution();
+        Map<Integer, Long> distribution = dashboard.getTaskStatusDistribution();
+        assertEquals(2, distribution.size());
+        assertEquals(3L, distribution.get(0));
+        assertEquals(1L, distribution.get(1));
+    }
+
+    /**
+     * getShardingDistribution 的映射契约：instanceId 作 key、分片数作 value。
+     *
+     * <p>SQL 自带 {@code WHERE instance_id IS NOT NULL AND != ''}，与
+     * countActiveInstances / getInstanceHeartbeats 同一条件，所以这里也不补 null 防御。
+     * 前端 Dashboard 资产确实读 shardingDistribution，这条路径此前零覆盖。
+     */
+    @Test
+    void shardingDistributionMapsInstanceIdToShardCount() {
+        Map<String, Object> first = new HashMap<>();
+        first.put("instanceId", "127.0.0.1:8080");
+        first.put("count", 2L);
+        Map<String, Object> second = new HashMap<>();
+        second.put("instanceId", "127.0.0.1:8081");
+        second.put("count", 1L);
+        when(shardingDao.getShardingDistribution()).thenReturn(Arrays.asList(first, second));
+
+        DashboardVO dashboard = service.getDashboardData();
+
+        verify(shardingDao).getShardingDistribution();
+        assertEquals(2, dashboard.getShardingDistribution().size());
+        assertEquals(2, dashboard.getShardingDistribution().get("127.0.0.1:8080"));
+        assertEquals(1, dashboard.getShardingDistribution().get("127.0.0.1:8081"));
+    }
+
+    /**
+     * getInstanceHeartbeats 的映射契约：instanceId、lastHeartbeat、heartbeatDelay 三列。
+     *
+     * <p>SQL 同样过滤了 instance_id 空值，heartbeatDelay 来自 TIMESTAMPDIFF
+     * 不可能为 null；刻意不补防御。这里守的是 lastHeartbeat 的两种驱动类型
+     * （LocalDateTime 与旧版 Date）都被正确转换，以及 delay 收敛成 long。
+     */
+    @Test
+    void instanceHeartbeatsMapLocalDateTimeAndLegacyDate() {
+        Map<String, Object> localDateTimeRow = new HashMap<>();
+        localDateTimeRow.put("instanceId", "127.0.0.1:8080");
+        localDateTimeRow.put("lastHeartbeat", java.time.LocalDateTime.of(2026, 12, 18, 6, 0, 0));
+        localDateTimeRow.put("heartbeatDelay", 7L);
+        Map<String, Object> legacyDateRow = new HashMap<>();
+        legacyDateRow.put("instanceId", "127.0.0.1:8081");
+        legacyDateRow.put("lastHeartbeat", new java.util.Date(0L));
+        legacyDateRow.put("heartbeatDelay", 12L);
+        when(shardingDao.getInstanceHeartbeats())
+                .thenReturn(Arrays.asList(localDateTimeRow, legacyDateRow));
+
+        DashboardVO dashboard = service.getDashboardData();
+
+        verify(shardingDao).getInstanceHeartbeats();
+        assertEquals(2, dashboard.getInstanceHeartbeats().size());
+
+        com.smart.retry.web.dto.dashboard.InstanceHeartbeatVO first =
+                dashboard.getInstanceHeartbeats().get(0);
+        assertEquals("127.0.0.1:8080", first.getInstanceId());
+        assertEquals(java.time.LocalDateTime.of(2026, 12, 18, 6, 0, 0), first.getLastHeartbeat());
+        assertEquals(7L, first.getHeartbeatDelay());
+
+        com.smart.retry.web.dto.dashboard.InstanceHeartbeatVO second =
+                dashboard.getInstanceHeartbeats().get(1);
+        assertEquals(java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(0L),
+                java.time.ZoneId.systemDefault()), second.getLastHeartbeat());
+
+        // lastHeartbeat 既不是 LocalDateTime 也不是 Date 时不得抛异常，只是留空
+        Map<String, Object> unknownRow = new HashMap<>();
+        unknownRow.put("instanceId", "127.0.0.1:8082");
+        unknownRow.put("lastHeartbeat", "not-a-time");
+        when(shardingDao.getInstanceHeartbeats())
+                .thenReturn(Collections.singletonList(unknownRow));
+
+        DashboardVO unknownDashboard = service.getDashboardData();
+        assertEquals(1, unknownDashboard.getInstanceHeartbeats().size());
+        assertNull(unknownDashboard.getInstanceHeartbeats().get(0).getLastHeartbeat(),
+                () -> "既非 LocalDateTime 也非 Date 时不得抛异常，lastHeartbeat 留空即可");
     }
 }
