@@ -173,7 +173,10 @@
 
     <!-- 统计任务处理速率（最近N分钟） -->
     <select id="getTaskProcessRate" resultType="java.lang.Double">
-        SELECT COUNT(*) / #{minutes} as rate
+        <!-- 必须乘 1.0 再除：整型相除在 MySQL 得到整数，在 H2/PostgreSQL 同样取整。
+            7 条 / 5 分钟必须得到 1.4 而不是 1，否则速率永远向下取整。
+            resultType 是 Double，也要求表达式本身产出小数。 -->
+        SELECT COUNT(*) * 1.0 / #{minutes} as rate
         FROM retry_task
         WHERE status IN (2, 3)
         AND gmt_modified &gt; DATE_SUB(NOW(), INTERVAL #{minutes} MINUTE)
