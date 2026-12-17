@@ -45,6 +45,15 @@ public class DefaultInnovation implements SmartInnovation {
 
     private static final int EXECUTOR_MAX_LENGTH = 64;
 
+    /**
+     * 探测不到本机 IP 时使用的占位符。
+     *
+     * <p>{@code IpUtils.getIp()} 在容器、CI 或纯 IPv6 环境可能返回 null
+     * （hostname 解析为回环、无可用 IPv4 网卡）。lease executor 仍然要可写库、
+     * 可比较，所以这里给一个确定值而不是让 null 一路传到 substring/length。
+     */
+    private static final String UNRESOLVED_IP = "unknown-ip";
+
     private final String leaseExecutor = createLeaseExecutor();
 
     private RetryTask retryTask;
@@ -223,6 +232,9 @@ public class DefaultInnovation implements SmartInnovation {
     static String createLeaseExecutor() {
         String leaseId = UUID.randomUUID().toString();
         String ip = IpUtils.getIp();
+        if (ip == null) {
+            ip = UNRESOLVED_IP;
+        }
         int ipMaxLength = EXECUTOR_MAX_LENGTH - leaseId.length() - 1;
         return ip.substring(0, Math.min(ip.length(), ipMaxLength)) + "@" + leaseId;
     }

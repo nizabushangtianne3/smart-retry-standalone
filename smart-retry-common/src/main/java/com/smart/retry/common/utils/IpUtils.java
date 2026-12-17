@@ -160,9 +160,18 @@ public class IpUtils {
     /**
      * get ip address
      *
-     * @return String
+     * <p>探测不到有效 IP 时返回 {@code null}，不再抛 NullPointerException。
+     * {@code getLocalAddress0()} 在本机 hostname 解析为回环地址且没有可用 IPv4
+     * 网卡时（容器、CI、纯 IPv6 环境）会返回 null，该值此前被直接缓存并解引用。
+     *
+     * <p>调用方必须自行决定 null 的处理方式：要么给出兜底值，要么像
+     * MybatisAutoConfiguration 那样 fail-fast 报错。共 5 个调用点，其中
+     * starter 已经显式判空，其余 4 个原来会直接 NPE。
+     *
+     * @return 本机有效 IP，探测不到时为 {@code null}
      */
     public static String getIp() {
-        return getLocalAddress().getHostAddress();
+        InetAddress address = getLocalAddress();
+        return address == null ? null : address.getHostAddress();
     }
 }
