@@ -52,6 +52,11 @@ class SimpleContainerLifecycleTest {
     void tearDown() throws Exception {
         container.destroy();
         clearStaticState();
+        // 本类多条用例在同一 JVM 里把分片索引设成 [0L]，而 ShardingContextHolder
+        // 是静态的。不在这里复位，后面的类会拿到残留分片 ——
+        // ShardingContextHolderTest 的「未初始化必须显式失败」依赖空集合，
+        // 类序一变就从绿变红。污染源自己复位，比指望下游买单可靠。
+        ShardingContextHolder.initShardingIndex(Collections.emptyList());
         SmartRetryRunFlag.setFlag(false);
     }
 

@@ -34,6 +34,16 @@ public class TaskService {
     private final RetryShardingDao retryShardingDao;
     
     private static final Gson GSON = new Gson();
+
+    /**
+     * 单次批量删除的条数上限。
+     *
+     * <p>不设上限时，{@code batchDeleteByIds} 的 {@code IN <foreach>} 会把 id 列表
+     * 展开成同等数量的占位符，直接撞 MySQL 的 parser/packet 限制；下面的逐条
+     * {@code selectById} 循环也会先被打成同等次数的查询。上限取 1000，与框架内部
+     * 批量规模（{@code SimpleContainer} 一次取 1000）对齐。
+     */
+    private static final int MAX_BATCH_DELETE = 1000;
     
     /**
      * 分页查询任务列表
@@ -284,6 +294,10 @@ public class TaskService {
     public void batchDeleteTasks(List<Long> ids) {
         if (ids == null || ids.isEmpty()) {
             return;
+        }
+        if (ids.size() > MAX_BATCH_DELETE) {
+            throw new BusinessException(400,
+                    "单次批量删除最多" + MAX_BATCH_DELETE + "条，当前 " + ids.size() + " 条");
         }
         if (ids.stream().anyMatch(Objects::isNull) || new HashSet<>(ids).size() != ids.size()) {
             throw new BusinessException(400, "任务ID不能为空或重复");

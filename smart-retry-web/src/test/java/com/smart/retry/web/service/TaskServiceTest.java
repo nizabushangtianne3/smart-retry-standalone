@@ -185,6 +185,46 @@ class TaskServiceTest {
         assertEquals(409, failure.getCode());
     }
 
+    /**
+     * 上限命中必须抛 400，且一次查询都不能发。
+     *
+     * <p>上限不只是防御：批量删除的下一步是逐条 {@code selectById} 再
+     * {@code IN <foreach>}。不设上限时十万个 id 会先打出十万条查询，
+     * 再展开成同等数量的占位符撞 MySQL parser/packet 限制。
+     */
+    @Test
+    void batchDeleteOverLimitFailsBeforeAnyQuery() {
+        List<Long> ids = new java.util.ArrayList<>();
+        for (long i = 1L; i <= 1001L; i++) {
+            ids.add(i);
+        }
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> service.batchDeleteTasks(ids));
+
+        assertEquals(400, failure.getCode());
+        verify(taskDao, never()).selectById(anyLong());
+        verify(taskDao, never()).batchDeleteByIds(any());
+    }
+
+    /**
+     * 恰好等于上限必须放行 —— 上限写成 {@code >=} 会白白少删一条，
+     * 而调用方无法从 400 里看出原因。
+     */
+    @Test
+    void batchDeleteAtLimitStillProceeds() {
+        List<Long> ids = new java.util.ArrayList<>();
+        for (long i = 1L; i <= 1000L; i++) {
+            ids.add(i);
+        }
+        when(taskDao.batchDeleteByIds(any())).thenReturn(1000);
+
+        service.batchDeleteTasks(ids);
+
+        verify(taskDao, times(1000)).selectById(anyLong());
+        verify(taskDao).batchDeleteByIds(ids);
+    }
+
     @Test
     void duplicateBatchIdsAreRejectedBeforeDelete() {
         BusinessException failure = assertThrows(BusinessException.class,
