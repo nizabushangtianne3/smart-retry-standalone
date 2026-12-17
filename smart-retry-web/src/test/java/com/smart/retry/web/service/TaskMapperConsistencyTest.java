@@ -39,6 +39,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -409,6 +410,55 @@ public class TaskMapperConsistencyTest {
         List<RetryShardingDO> shardings = shardingDao.selectByIds(Arrays.asList(1L, 2L));
 
         assertEquals(2, shardings.size());
+    }
+
+    @Test
+    void taskSelectByIdsLoadsAllRequestedRowsWithFullColumnMapping() throws SQLException {
+        // active_dedup_key 唯一约束由 taskCode + uniqueKey 决定，与 status 无关，
+        // 所以两行都要用不同的 uniqueKey，否则插入就撞唯一索引。
+        RetryTaskDO waiting = task(RetryTaskStatus.WAITING.getCode(), 3);
+        waiting.setUniqueKey("business-1");
+        recalculateActiveDedupKey(waiting);
+        waiting.setTaskDesc("first order retry");
+        waiting.setOriginRetryNum(9);
+        RetryTaskDO running = task(RetryTaskStatus.RUNNING.getCode(), 1);
+        running.setUniqueKey("business-2");
+        recalculateActiveDedupKey(running);
+
+        taskDao.insert(waiting);
+        taskDao.insert(running);
+
+        List<RetryTaskDO> rows = taskDao.selectByIds(Arrays.asList(waiting.getId(), running.getId()));
+
+        Map<Long, RetryTaskDO> loadedById = new HashMap<>();
+        for (RetryTaskDO row : rows) {
+            loadedById.put(row.getId(), row);
+        }
+        // 不依赖 SQL 的行序：selectByIds 没有 ORDER BY，调用方本来就按 id 再取一次。
+        assertEquals(2, loadedById.size());
+
+        RetryTaskDO loadedWaiting = loadedById.get(waiting.getId());
+        assertEquals("first order retry", loadedWaiting.getTaskDesc());
+        assertEquals(9, loadedWaiting.getOriginRetryNum());
+        assertEquals("business-1", loadedWaiting.getUniqueKey());
+        assertEquals(RetryTaskStatus.WAITING.getCode(), loadedWaiting.getStatus());
+        // 执行中的行必须能查到，否则批量删除的 RUNNING 预检会失效。
+        assertEquals(RetryTaskStatus.RUNNING.getCode(), loadedById.get(running.getId()).getStatus());
+        assertEquals(1, loadedById.get(running.getId()).getRetryNum());
+    }
+
+    @Test
+    void taskSelectByIdsSkipsIdsThatNoLongerExist() throws SQLException {
+        RetryTaskDO existing = task(RetryTaskStatus.WAITING.getCode(), 2);
+        taskDao.insert(existing);
+
+        List<RetryTaskDO> rows = taskDao.selectByIds(
+                Arrays.asList(existing.getId(), existing.getId() + 1000L, existing.getId() + 2000L));
+
+        // DAO 契约：只返回存在的行，条数少于 ids 也不抛异常；
+        // 调用方不得把「返回条数 != ids.size()」当成校验条件。
+        assertEquals(1, rows.size());
+        assertEquals(existing.getId(), rows.get(0).getId());
     }
 
     @Test
