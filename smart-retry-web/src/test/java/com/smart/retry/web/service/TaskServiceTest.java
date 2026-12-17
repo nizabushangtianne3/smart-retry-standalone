@@ -11,6 +11,9 @@ import com.smart.retry.web.entity.RetryShardingDO;
 import com.smart.retry.web.entity.RetryTaskDO;
 import com.smart.retry.web.entity.query.RetryTaskQuery;
 import com.smart.retry.web.exception.BusinessException;
+import com.smart.retry.web.dto.PageResult;
+import com.smart.retry.web.dto.task.TaskVO;
+import com.smart.retry.web.dto.task.ShardingOptionVO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -469,6 +472,121 @@ class TaskServiceTest {
         assertEquals(2, options.size());
         verify(shardingDao).selectShardingOptions();
         verify(shardingDao, never()).selectAllWithPage(anyInt(), anyInt(), any(), any());
+    }
+
+    /**
+     * deleteTask 的 404 分支与 RUNNING 分支此前零覆盖。
+     *
+     * <p>类里唯一一条 deleteTask 用例（deleteWhenAtomicGuardRejectsThrowsConflict）
+     * 走的是 deleteById 返回 0 的兜底路径 —— selectById 返回的是 FAIL 任务，
+     * 404 与 RUNNING 两条前置检查从未被命中。它们各自单独守一条。
+     */
+    @Test
+    void deleteRejectsMissingTask() {
+        when(taskDao.selectById(1L)).thenReturn(null);
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> service.deleteTask(1L));
+
+        assertEquals(404, failure.getCode());
+        verify(taskDao, never()).deleteById(anyLong());
+    }
+
+    @Test
+    void deleteRejectsRunningTask() {
+        when(taskDao.selectById(1L)).thenReturn(task(RetryTaskStatus.RUNNING.getCode(), 1));
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> service.deleteTask(1L));
+
+        assertEquals(409, failure.getCode());
+        verify(taskDao, never()).deleteById(anyLong());
+    }
+
+    /**
+     * queryTasks 的 total==0 短路：空结果不得再打 selectByQuery。
+     *
+     * <p>与 {@link #queryPassesCreatorAndLoadsShardingsInOneBatch()} 互补 ——
+     * 那条只覆盖了 total>0 的路径，短路本身此前没有守卫。
+     */
+    @Test
+    void querySkipsSelectWhenCountIsZero() {
+        when(taskDao.countByQuery(any())).thenReturn(0);
+
+        PageResult<TaskVO> result = service.queryTasks(new TaskQueryRequest());
+
+        verify(taskDao).countByQuery(any());
+        verify(taskDao, never()).selectByQuery(any());
+        assertTrue(result.getList().isEmpty());
+        assertEquals(0L, result.getTotal());
+    }
+
+    /**
+     * shardingInfo 的降级契约：分片查不到或 instanceId 为空时退回 shardingKey。
+     *
+     * <p>分片被删、或历史行 instanceId 为空时前端仍要能显示来源，
+     * 这一支此前零覆盖。格式是 {@code instanceId(shardingId)}。
+     */
+    @Test
+    void queryFallsBackToShardingKeyWhenShardingIsMissing() {
+        RetryTaskDO task = task(RetryTaskStatus.WAITING.getCode(), 2);
+        task.setShardingKey(3L);
+        when(taskDao.countByQuery(any())).thenReturn(1);
+        when(taskDao.selectByQuery(any())).thenReturn(Collections.singletonList(task));
+        when(shardingDao.selectByIds(anyList())).thenReturn(Collections.emptyList());
+
+        PageResult<TaskVO> result = service.queryTasks(new TaskQueryRequest());
+
+        assertEquals("3", result.getList().get(0).getShardingInfo(),
+                () -> "分片缺失时必须退回 shardingKey，前端要能显示来源");
+    }
+
+    /**
+     * shardingInfo 的正常格式：instanceId(shardingId)。
+     *
+     * <p>与 {@link #queryFallsBackToShardingKeyWhenShardingIsMissing()} 一对，
+     * 分别守两个分支 —— 只有一条的话，另一支改坏了不会被发现。
+     */
+    @Test
+    void queryFormatsShardingInfoFromInstanceId() {
+        RetryTaskDO task = task(RetryTaskStatus.WAITING.getCode(), 2);
+        task.setShardingKey(1L);
+        when(taskDao.countByQuery(any())).thenReturn(1);
+        when(taskDao.selectByQuery(any())).thenReturn(Collections.singletonList(task));
+        RetryShardingDO sharding = new RetryShardingDO();
+        sharding.setId(1L);
+        sharding.setInstanceId("127.0.0.1:8080");
+        when(shardingDao.selectByIds(anyList())).thenReturn(Collections.singletonList(sharding));
+
+        PageResult<TaskVO> result = service.queryTasks(new TaskQueryRequest());
+
+        assertEquals("127.0.0.1:8080(1)", result.getList().get(0).getShardingInfo());
+    }
+
+    /**
+     * 分片存在但 instanceId 为空时同样退回 shardingKey。
+     *
+     * <p>这一支是反向变异逼出来的：只写「分片缺失」与「格式正确」两条时，
+     * 把产品里的 {@code sharding.getInstanceId() != null} 判断删掉，
+     * 两条用例都不报红 —— 因为谁都没有构造 instanceId 为 null 的分片行。
+     * 「有分片但 instanceId 为空」在真实数据里存在（DDL DEFAULT NULL），
+     * 删掉那个判断会让前端显示 {@code null(1)}。
+     */
+    @Test
+    void queryFallsBackToShardingKeyWhenInstanceIdIsNull() {
+        RetryTaskDO task = task(RetryTaskStatus.WAITING.getCode(), 2);
+        task.setShardingKey(1L);
+        when(taskDao.countByQuery(any())).thenReturn(1);
+        when(taskDao.selectByQuery(any())).thenReturn(Collections.singletonList(task));
+        RetryShardingDO sharding = new RetryShardingDO();
+        sharding.setId(1L);
+        sharding.setInstanceId(null);
+        when(shardingDao.selectByIds(anyList())).thenReturn(Collections.singletonList(sharding));
+
+        PageResult<TaskVO> result = service.queryTasks(new TaskQueryRequest());
+
+        assertEquals("1", result.getList().get(0).getShardingInfo(),
+                () -> "instanceId 为空时不得渲染成 null(x)，必须退回 shardingKey");
     }
 
     /**
