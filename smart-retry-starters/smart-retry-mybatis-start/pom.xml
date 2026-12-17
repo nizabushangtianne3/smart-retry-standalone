@@ -49,6 +49,14 @@
             <artifactId>spring-boot-autoconfigure</artifactId>
             <scope>provided</scope>
         </dependency>
+        <!-- 主代码直接 import org.springframework.context.*（ApplicationContextAware、
+             SmartLifecycle 等），此前靠 spring-boot-autoconfigure 间接带入，属于隐性依赖。
+             这里显式声明，避免 boot 版本一变主代码就编译不过。 -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-context</artifactId>
+            <scope>provided</scope>
+        </dependency>
     </dependencies>
 
     <build>
@@ -114,7 +122,9 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.2.5</version>
                 <configuration>
-                    <skipTests>true</skipTests>
+                    <!-- 曾经全局 skipTests=true，导致 RetryContainerShutdown 的
+                         isRunning() 恒 false 这类缺陷在本模块永远无人验证。
+                         现在本模块有真实测试，改为显式放行。 -->
                     <argLine>--add-opens java.base/java.util=ALL-UNNAMED</argLine>
                 </configuration>
             </plugin>
