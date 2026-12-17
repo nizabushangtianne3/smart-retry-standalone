@@ -13,7 +13,7 @@ public class RetryTaskQuery {
 
     private Long id;
 
-    private List<Long> idList;
+
     private String taskCode;
 
     private Integer status;
@@ -175,14 +175,6 @@ public class RetryTaskQuery {
 
     public void setOffset(int offset) {
         this.offset = offset;
-    }
-
-    public List<Long> getIdList() {
-        return idList;
-    }
-
-    public void setIdList(List<Long> idList) {
-        this.idList = idList;
     }
 
     public String getTaskCode() {

@@ -101,6 +101,14 @@ public class DashboardService {
             } catch (Exception e) {
                 log.error("[DashboardService#getDashboardData]解析时间失败: {}", item.get("timePoint"), e);
             }
+            if (vo.getTimePoint() == null) {
+                // 格式漂移（改了 DATE_FORMAT 的格式串、或换方言）时，这个桶没有可用
+                // 的 x 轴标签，不能进 trendList：前端按 trend.map(t => t.timePoint) 喂
+                // ECharts，一个 null 标签会让整条曲线平移，比抛错更难排查。
+                // 连带丢掉它的 count 是刻意的 —— 少一个坏点比错位一整个图好，
+                // 且错误已在上面 log.error 留痕。
+                continue;
+            }
             Number count = (Number) item.get("count");
             vo.setCount(count != null ? count.longValue() : 0L);
             trendList.add(vo);
