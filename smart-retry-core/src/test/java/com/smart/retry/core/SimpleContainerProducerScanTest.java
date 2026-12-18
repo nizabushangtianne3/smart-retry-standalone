@@ -222,6 +222,98 @@ class SimpleContainerProducerScanTest {
     }
 
     /**
+     * 同时刻下 id 必须严格递增：isAfterCursor 的第四子句 {@code timeComparison == 0 && task.getId() <= previousId}。
+     *
+     * <p>把 {@code <=} 改成 {@code <} 后，本类其余用例仍然全绿——"读回同一行"这种持久层
+     * 游标失效此前无人守护。第二页必须是多行形态：首行违反同刻 id 递增（被目标子句拦住），
+     * 末行与游标不同（不被 824 行"末行等于游标"的兜底先一步中止），
+     * 否则中止发生在外层兜底，变异测不到目标守卫。
+     */
+    @Test
+    void samePlanTimeWithRolledBackId_stopsScan() throws Exception {
+        RetryTask occupied = newTask(202L, 6_000L);
+        assertTrue(SimpleContainer.enqueue(occupied), "预置占位任务必须入队成功");
+        AtomicInteger scans = new AtomicInteger();
+        RetryTaskAccess access = new TestAccess() {
+            @Override
+            public List<RetryTask> listRetryTaskAfter(Date maxNextPlanTime, Date cursorNextPlanTime,
+                                                      Long cursorId, int limit) {
+                if (scans.incrementAndGet() == 1) {
+                    return List.of(newTask(201L, 5_000L), occupied);
+                }
+                // 首行同时刻但 id 回退（150 < 游标 202）→ isAfterCursor 拒绝；
+                // 末行 300 与游标不同 → 824 行兜底不会先中止
+                return List.of(newTask(150L, 6_000L), newTask(300L, 6_000L));
+            }
+        };
+        SimpleContainer.ProducerTask producer = containerFor(access).new ProducerTask();
+
+        int enqueued = producer.scanAvailableTasks(new Date(10_000L), 2);
+
+        assertEquals(1, enqueued, "首页数据必须正常入队");
+        assertEquals(2, scans.get(), "同时刻 id 回退时必须由 isAfterCursor 中止扫描");
+        assertEquals(2, RetryTaskCache.size(), "预置占位必须仍计入内存任务数");
+    }
+
+    /**
+     * 同时刻读到与游标完全相同的行（同 next_plan_time 同 id）也必须中止。
+     *
+     * <p>这是持久层游标失效最常见的形式：第二页原样读回游标所在那一行。
+     * {@code <=} 里的等号就是为它准备的，只写 {@code <} 会放任循环反复入队同一任务。
+     * 同样用多行形态，让中止只能来自目标子句而非 824 行兜底。
+     */
+    @Test
+    void samePlanTimeWithSameId_stopsScan() throws Exception {
+        RetryTask occupied = newTask(202L, 6_000L);
+        assertTrue(SimpleContainer.enqueue(occupied), "预置占位任务必须入队成功");
+        AtomicInteger scans = new AtomicInteger();
+        RetryTaskAccess access = new TestAccess() {
+            @Override
+            public List<RetryTask> listRetryTaskAfter(Date maxNextPlanTime, Date cursorNextPlanTime,
+                                                      Long cursorId, int limit) {
+                if (scans.incrementAndGet() == 1) {
+                    return List.of(newTask(201L, 5_000L), occupied);
+                }
+                // 首行与游标同时同 id（原样读回游标行）→ 等号分支拒绝；
+                // 末行 300 与游标不同 → 824 行兜底不会先中止
+                return List.of(newTask(202L, 6_000L), newTask(300L, 6_000L));
+            }
+        };
+        SimpleContainer.ProducerTask producer = containerFor(access).new ProducerTask();
+
+        int enqueued = producer.scanAvailableTasks(new Date(10_000L), 2);
+
+        assertEquals(1, enqueued, "首页数据必须正常入队");
+        assertEquals(2, scans.get(), "同 id 读回游标行时必须由 isAfterCursor 中止扫描");
+        assertEquals(2, RetryTaskCache.size(), "预置占位必须仍计入内存任务数");
+    }
+
+    /**
+     * 放行侧：同时刻 id 严格递增是合法键集顺序，不得被守卫误拒。
+     *
+     * <p>没有这一条，把守卫写成"同时刻一律拒绝"也能让上面两条全绿。
+     */
+    @Test
+    void samePlanTimeWithAscendingIds_continuesPaging() throws Exception {
+        AtomicInteger scans = new AtomicInteger();
+        RetryTaskAccess access = new TestAccess() {
+            @Override
+            public List<RetryTask> listRetryTaskAfter(Date maxNextPlanTime, Date cursorNextPlanTime,
+                                                      Long cursorId, int limit) {
+                scans.incrementAndGet();
+                // 全部同时刻、id 连续递增：合法的键集顺序
+                return pageOf(301L, 302L, 6_000L);
+            }
+        };
+        SimpleContainer.ProducerTask producer = containerFor(access).new ProducerTask();
+
+        int enqueued = producer.scanAvailableTasks(new Date(10_000L), 2);
+
+        assertEquals(2, enqueued, "同时刻 id 严格递增是合法顺序，必须全部入队");
+        assertEquals(1, scans.get(), "第二页未拉满 pageSize 时应正常结束，不得被守卫误拒");
+    }
+
+    /**
      * 死信复活主路径：查到的死信必须被逐个复活，且用统一的超时判定时间点。
      *
      * <p>DeadLetterTask 此前完全没被覆盖，它负责把「执行中超时」的任务重新置为
