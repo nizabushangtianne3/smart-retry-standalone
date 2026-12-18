@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -342,6 +343,73 @@ class RetryTaskRepoImplTest {
 
     private static boolean hashMatches(byte[] queryKey, byte[] taskKey) {
         return taskKey != null && Arrays.equals(queryKey, taskKey);
+    }
+
+    /**
+     * scheduleOrder 是 choose 两个排序分支的开关：只有光标翻页一处必须为 true，
+     * 其余查询为 false。取反任一侧都会让键集分页或普通分页的语义错位，
+     * 因此四个调用点都要有一条守卫，防止日后有人在别的调用点误设。
+     */
+    @Test
+    void cursorPaging_isTheOnlyQueryRequestingScheduleOrder() {
+        AtomicReference<RetryTaskQuery> capturedQuery = new AtomicReference<>();
+        RetryTaskDao dao = new StubRetryTaskDao() {
+            @Override
+            public List<RetryTaskDO> selectByQuery(RetryTaskQuery query) {
+                capturedQuery.set(query);
+                return super.selectByQuery(query);
+            }
+        };
+        RetryTaskRepoImpl repo = new RetryTaskRepoImpl(dao);
+
+        repo.listAllWaitingRetryTaskAfter(new Date(), new Date(1000L), 7L, 500);
+
+        assertTrue(capturedQuery.get().isScheduleOrder(),
+                "光标翻页必须按 (next_plan_time, id) 排序，否则游标之后的行会漏或重");
+    }
+
+    /**
+     * 放行侧：普通待执行查询不得请求 scheduleOrder。这条钉住"唯一设 true 的点"本身，
+     * 与上一条互为反面；两条同时成立才说明开关没有被随手打开。
+     */
+    @Test
+    void plainWaitingQueryDoesNotRequestScheduleOrder() {
+        AtomicReference<RetryTaskQuery> capturedQuery = new AtomicReference<>();
+        RetryTaskDao dao = new StubRetryTaskDao() {
+            @Override
+            public List<RetryTaskDO> selectByQuery(RetryTaskQuery query) {
+                capturedQuery.set(query);
+                return super.selectByQuery(query);
+            }
+        };
+        RetryTaskRepoImpl repo = new RetryTaskRepoImpl(dao);
+
+        repo.listAllWaitingRetryTask();
+
+        assertFalse(capturedQuery.get().isScheduleOrder(),
+                "普通待执行查询没有游标条件，必须走 order by id");
+    }
+
+    /**
+     * 死信查询同样不得请求 scheduleOrder：它按 limit 截断取超时任务，
+     * 掺入 next_plan_time 排序只会让分页边界失去确定性。
+     */
+    @Test
+    void deadTaskScanDoesNotRequestScheduleOrder() {
+        AtomicReference<RetryTaskQuery> capturedQuery = new AtomicReference<>();
+        RetryTaskDao dao = new StubRetryTaskDao() {
+            @Override
+            public List<RetryTaskDO> selectByQuery(RetryTaskQuery query) {
+                capturedQuery.set(query);
+                return super.selectByQuery(query);
+            }
+        };
+        RetryTaskRepoImpl repo = new RetryTaskRepoImpl(dao);
+
+        repo.listAllDeadTask(new Date());
+
+        assertFalse(capturedQuery.get().isScheduleOrder(),
+                "死信扫描没有游标条件，必须走 order by id");
     }
     private static String repeat(char character, int count) {
         char[] characters = new char[count];
