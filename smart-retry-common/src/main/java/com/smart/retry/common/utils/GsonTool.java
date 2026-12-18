@@ -52,12 +52,6 @@ public class GsonTool {
                 .registerTypeAdapter(Date.class, safeDateTypeAdapter)
                 .create();
     }
-
-    //获取gson解析器
-    public static Gson getGson() {
-        return GSON;
-    }
-
     /**
      * 根据对象返回json  过滤空值字段
      */
