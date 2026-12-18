@@ -9,6 +9,9 @@ import java.lang.reflect.Type;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RetryListenerTypeResolverTest {
 
@@ -37,6 +40,64 @@ class RetryListenerTypeResolverTest {
         assertEquals(Object.class, RetryListenerTypeResolver.resolve(BaseListener.class));
     }
 
+    /**
+     * 泛型数组作为嵌套类型实参时必须原样保留：resolveHierarchy 的 substitute 走
+     * GenericArrayType 分支解析出 String[]，再交给 TypeToken.getParameterized 拼回
+     * List<String[]>。这条分支任何一处出错都只会静默降级成 List<Object>，
+     * 不会抛异常，而下游 GsonTool.fromJson 用 Object 反序列化数组元素会全部失败。
+     *
+     * <p>实测：RetryLinstener<String[]> 的泛型实参是 Class（class [Ljava.lang.String;），
+     * 不是 GenericArrayType；GenericArrayType 分支只在 List<String[]> 这类嵌套位置才会被走到。
+     */
+    @Test
+    void preservesNestedGenericArrayTypeWhenDeserializing() {
+        Type parameterType = RetryListenerTypeResolver.resolve(NestedArrayPayloadListener.class);
+
+        List<Payload[]> payloads = GsonTool.fromJson(
+                "[[{\"name\":\"first\"}],[{\"name\":\"second\"},{\"name\":\"third\"}]]", parameterType);
+
+        assertEquals(2, payloads.size());
+        assertEquals(1, payloads.get(0).length);
+        assertEquals("first", payloads.get(0)[0].getName());
+        assertEquals(2, payloads.get(1).length);
+        assertEquals("second", payloads.get(1)[0].getName());
+        assertEquals("third", payloads.get(1)[1].getName());
+    }
+
+    /**
+     * 顶层数组类型参数：Java 反射给的是 Class 而非 GenericArrayType，
+     * 由 substitute 末尾的兜底 return type 原样返回。这里用真实 Gson 反序列化验证，
+     * 而不是只比对 Type 相等——只有反序列化成功才能证明数组形状没丢。
+     */
+    @Test
+    void preservesTopLevelArrayTypeWhenDeserializing() {
+        Type parameterType = RetryListenerTypeResolver.resolve(ArrayPayloadListener.class);
+
+        Payload[] payloads = GsonTool.fromJson(
+                "[{\"name\":\"first\"},{\"name\":\"second\"}]", parameterType);
+
+        assertEquals(2, payloads.length);
+        assertEquals("first", payloads[0].getName());
+        assertEquals("second", payloads[1].getName());
+    }
+
+    /**
+     * 嵌套位置降级成 Object 的负面守卫：若 GenericArrayType 分支返回 Object.class，
+     * 上层 List 的实参就从 String[] 变成 Object，这一条会因反序列化结果不是 List 而报红。
+     * 与 preservesNestedGenericArrayTypeWhenDeserializing 打的是同一个分支的不同侧面。
+     */
+    @Test
+    void nestedGenericArrayTypeDoesNotDegradeToObject() {
+        Type parameterType = RetryListenerTypeResolver.resolve(NestedArrayPayloadListener.class);
+
+        List<?> payloads = GsonTool.fromJson("[[{\"name\":\"first\"}]]", parameterType);
+
+        assertFalse(payloads.isEmpty(), "List<String[]> 的反序列化结果不能为空");
+        assertTrue(payloads.get(0) instanceof Payload[],
+                "嵌套泛型数组降级成 Object 会导致元素反序列化成 JsonObject 而非 Payload[]，实际: "
+                        + payloads.get(0).getClass().getName());
+    }
+
     private static final class DirectListener implements RetryLinstener<Payload> {
         @Override
         public ExecuteResultStatus consume(Payload param) {
@@ -61,6 +122,12 @@ class RetryListenerTypeResolverTest {
     }
 
     private static final class ListPayloadListener extends BaseListener<List<Payload>> {
+    }
+
+    private static final class ArrayPayloadListener extends BaseListener<Payload[]> {
+    }
+
+    private static final class NestedArrayPayloadListener extends BaseListener<List<Payload[]>> {
     }
 
     private static final class Payload {
