@@ -3,11 +3,9 @@ package com.smart.retry.common.utils;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.TypeAdapter;
-import com.google.gson.reflect.TypeToken;
 
 import java.lang.reflect.Type;
 import java.util.Date;
-import java.util.List;
 
 /**
  * @author gao.gwq
@@ -82,17 +80,6 @@ public class GsonTool {
      */
     public static <T> T fromJson(String json, Type typeOfT) {
         return GSON.fromJson(json, typeOfT);
-    }
-
-    /**
-     * json 转成 特定的cls的list
-     *
-     * @param json
-     * @param classOfT
-     * @return
-     */
-    public static <T> List<T> fromJsonList(String json, Class<T> classOfT) {
-        return GSON.fromJson(json, new TypeToken<List<T>>() {}.getType());
     }
 
 
