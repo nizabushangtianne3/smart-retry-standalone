@@ -202,6 +202,37 @@ class RemoteRetryerTest {
         assertEquals(0, access.saveCount);
     }
 
+    @Test
+    void retry_withInvalidFirstDelay_doesNotPersistTask() throws Throwable {
+        // 三条校验分支之一：此前 maxAttempt 与 intervalSecond 各有用例，
+        // 唯独 firstDelaySecond <= 0 这条没有，删掉它现有测试仍全绿
+        RecordingRetryTaskAccess access = new RecordingRetryTaskAccess();
+        RetryConfiguration configuration = new TestRetryConfiguration(access);
+        Method method = RemoteRetryerTest.class.getDeclaredMethod("invalidFirstDelayMethod");
+        RetryAttemptContext context = new RetryAttemptContext();
+        context.setResult("original-result");
+        RemoteRetryer retryer = new RemoteRetryer(configuration, new TestMethodInvocation(method),
+                method.getAnnotation(RetryOnMethod.class), context);
+
+        assertThrows(RetryException.class, retryer::retry);
+        assertEquals(0, access.saveCount);
+    }
+
+    @Test
+    void retry_withNegativeFirstDelay_doesNotPersistTask() throws Throwable {
+        // 负数方向单独一条：与 0 分属校验表达式的不同取值语义
+        RecordingRetryTaskAccess access = new RecordingRetryTaskAccess();
+        RetryConfiguration configuration = new TestRetryConfiguration(access);
+        Method method = RemoteRetryerTest.class.getDeclaredMethod("negativeFirstDelayMethod");
+        RetryAttemptContext context = new RetryAttemptContext();
+        context.setResult("original-result");
+        RemoteRetryer retryer = new RemoteRetryer(configuration, new TestMethodInvocation(method),
+                method.getAnnotation(RetryOnMethod.class), context);
+
+        assertThrows(RetryException.class, retryer::retry);
+        assertEquals(0, access.saveCount);
+    }
+
     private static RemoteRetryer retryer(RecordingRetryTaskAccess access) throws NoSuchMethodException {
         RetryConfiguration configuration = new TestRetryConfiguration(access);
         Method method = RemoteRetryerTest.class.getDeclaredMethod("retryableMethod", String.class);
@@ -231,6 +262,16 @@ class RemoteRetryerTest {
     @RetryOnMethod(maxAttempt = 1, firstDelaySecond = 1, intervalSecond = 0)
     private void invalidIntervalMethod() {
     }
+    @SuppressWarnings("unused")
+    @RetryOnMethod(maxAttempt = 1, firstDelaySecond = 0, intervalSecond = 1)
+    private void invalidFirstDelayMethod() {
+    }
+
+    @SuppressWarnings("unused")
+    @RetryOnMethod(maxAttempt = 1, firstDelaySecond = -5, intervalSecond = 1)
+    private void negativeFirstDelayMethod() {
+    }
+
 
     private static int delayQueueSize() throws ReflectiveOperationException {
         Field field = SimpleContainer.class.getDeclaredField("delayQueue");
