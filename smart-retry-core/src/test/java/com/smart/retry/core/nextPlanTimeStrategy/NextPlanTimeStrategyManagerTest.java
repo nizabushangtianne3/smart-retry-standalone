@@ -90,6 +90,64 @@ class NextPlanTimeStrategyManagerTest {
         assertThrows(RetryException.class, () -> nextTime(task));
     }
 
+    /**
+     * backoff 的 attempt > 63 是显式守卫，但**边界两侧走的是两条不同路径、抛不同消息**：
+     * attempt <= 63 时 1L << (attempt - 1) 仍是合法 long，间隔由后续
+     * Math.multiplyExact 在秒换算上溢出拦下（"retry schedule overflows..."）；
+     * attempt >= 64 时先被守卫拦下（"backoff exponent overflows..."）。
+     *
+     * <p>Java 的 long 移位只看右操作数低 6 位，attempt - 1 >= 64 会静默回绕：
+     * attempt = 65 时 1L << 64 实际等于 1L << 0 = 1，指数退避退化成固定间隔；
+     * attempt = 128 时又跳回 2^63，负数。这正是守卫存在的理由。
+     *
+     * <p>现有 backoffOverflow 只用 assertThrows(RetryException.class) 断言，
+     * 两条路径都是这个类型，无法区分谁在起作用。这里按消息把两侧分开钉住。
+     */
+    @Test
+    void backoffAtShiftBoundary_rejectsOnTheExponentGuardInsteadOfWrapping() {
+        RetryTask task = task(NextPlanTimeStrategyEnum.BACKOFF, 60);
+        task.setOriginRetryNum(64);
+        task.setRetryNum(1);
+
+        RetryException exception = assertThrows(RetryException.class, () -> nextTime(task));
+        assertTrue(exception.getMessage().contains("backoff exponent"),
+                "attempt=64 必须由 attempt > 63 守卫拦下（实际消息: " + exception.getMessage() + "），"
+                        + "否则 1L << 63 之后靠秒换算兜底，守卫形同虚设");
+    }
+
+    /**
+     * 边界的放行侧：attempt = 63 时 1L << 62 仍是合法 long，必须走到秒换算才溢出，
+     * 不能被守卫抢先拒绝。没有这一条，把守卫写成 attempt >= 63 也能全绿。
+     */
+    @Test
+    void backoffJustBelowShiftBoundary_fallsThroughToSecondsOverflow() {
+        RetryTask task = task(NextPlanTimeStrategyEnum.BACKOFF, 60);
+        task.setOriginRetryNum(63);
+        task.setRetryNum(1);
+
+        RetryException exception = assertThrows(RetryException.class, () -> nextTime(task));
+        assertTrue(exception.getMessage().contains("retry schedule overflows"),
+                "attempt=63 必须走到 Math.multiplyExact 的秒换算溢出（实际消息: "
+                        + exception.getMessage() + "），说明守卫没有把合法 attempt 一起拒掉");
+    }
+
+    /**
+     * 回绕点单独一条：attempt - 1 = 64 是 long 移位开始静默回绕的第一个位置。
+     * 若守卫阈值被误改成 > 64，这一条会因间隔退化成 intervalSecond 而算出
+     * 一个正常的未来时刻，从而暴露"静默回绕"这个最危险的失败模式。
+     */
+    @Test
+    void backoffAtFirstWrappingAttempt_rejectsInsteadOfDegradingToFixedInterval() {
+        RetryTask task = task(NextPlanTimeStrategyEnum.BACKOFF, 60);
+        task.setOriginRetryNum(65);
+        task.setRetryNum(1);
+
+        RetryException exception = assertThrows(RetryException.class, () -> nextTime(task));
+        assertTrue(exception.getMessage().contains("backoff exponent"),
+                "attempt=65 的 1L << 64 在 Java 里回绕成 1L << 0 = 1，指数退避会退化成固定间隔，"
+                        + "必须被守卫拦下（实际消息: " + exception.getMessage() + "）");
+    }
+
     @Test
     void exhaustedRetryCounter_rejectsInvalidAttempt() {
         RetryTask task = task(NextPlanTimeStrategyEnum.INCREMENTING, 1);
