@@ -42,6 +42,61 @@ class SmartExecutorConfigureBindingTest {
     }
 
     @Test
+    void nonPositiveBeforeDaysAreRejected() {
+        // ClearTask 把 beforeDays 原样透传给 deleteHistoryRetryTask，
+        // 清理基准 = now - beforeDays 天。beforeDays <= 0 时基准落到当前或未来，
+        // 等价于把整张历史表纳入清理范围（含刚成功的任务）。
+        SmartExecutorConfigure.ClearTask clearTask = new SmartExecutorConfigure.ClearTask();
+
+        assertThrows(IllegalArgumentException.class, () -> clearTask.setBeforeDays(0));
+        assertThrows(IllegalArgumentException.class, () -> clearTask.setBeforeDays(-1));
+    }
+
+    @Test
+    void beforeDaysLowerBoundIsOneNotZero() {
+        // 下界是 < 1 而非 <= 1：1 天必须合法，否则永远删不掉任何历史任务
+        SmartExecutorConfigure.ClearTask clearTask = new SmartExecutorConfigure.ClearTask();
+
+        clearTask.setBeforeDays(1);
+
+        assertEquals(1, clearTask.getBeforeDays());
+    }
+
+    @Test
+    void nonPositiveLimitRowsAreRejected() {
+        // limitRows 进入三方言的 LIMIT / ROWNUM <=。limitRows = 0 会让一次清理
+        // 扫全表而不是分批；且 Oracle 的 ROWNUM <= 0 直接恒假，清理会静默失效。
+        SmartExecutorConfigure.ClearTask clearTask = new SmartExecutorConfigure.ClearTask();
+
+        assertThrows(IllegalArgumentException.class, () -> clearTask.setLimitRows(0));
+        assertThrows(IllegalArgumentException.class, () -> clearTask.setLimitRows(-1));
+    }
+
+    @Test
+    void limitRowsLowerBoundIsOneNotZero() {
+        SmartExecutorConfigure.ClearTask clearTask = new SmartExecutorConfigure.ClearTask();
+
+        clearTask.setLimitRows(1);
+
+        assertEquals(1, clearTask.getLimitRows());
+    }
+
+    @Test
+    void rejectedSetterDoesNotMutatePreviousValue() {
+        // 校验必须先于赋值：被拒后字段还应保持上一次的合法值，
+        // 否则 Spring 绑定失败时会留下一个半配置状态
+        SmartExecutorConfigure.ClearTask clearTask = new SmartExecutorConfigure.ClearTask();
+        clearTask.setBeforeDays(7);
+        clearTask.setLimitRows(50);
+
+        assertThrows(IllegalArgumentException.class, () -> clearTask.setBeforeDays(0));
+        assertThrows(IllegalArgumentException.class, () -> clearTask.setLimitRows(0));
+
+        assertEquals(7, clearTask.getBeforeDays());
+        assertEquals(50, clearTask.getLimitRows());
+    }
+
+    @Test
     void crossPoolValidationHappensAtConsumerNotInSetters() {
         SmartExecutorConfigure.Executor executor = new SmartExecutorConfigure.Executor();
 
