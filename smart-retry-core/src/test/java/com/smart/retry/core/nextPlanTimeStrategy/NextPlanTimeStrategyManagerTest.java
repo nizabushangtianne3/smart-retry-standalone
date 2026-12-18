@@ -100,6 +100,42 @@ class NextPlanTimeStrategyManagerTest {
     }
 
     @Test
+    void nullOriginRetryNum_rejectsInsteadOfUnboxing() {
+        // 三方言 DDL 里 origin_retry_num 全部可空（mysql DEFAULT NULL / pg 无 NOT NULL /
+        // oracle NUMBER(10) 无 NOT NULL），null 是数据库允许的真实状态。
+        // attempt() 的第一个子句此前从未单独为真：删掉它，剩余子句会让
+        // (long) originRetryNum - retryNum 拆箱 NPE，而现有测试全绿。
+        RetryTask task = task(NextPlanTimeStrategyEnum.INCREMENTING, 1);
+        task.setOriginRetryNum(null);
+        task.setRetryNum(3);
+
+        assertThrows(RetryException.class, () -> nextTime(task),
+                "origin_retry_num 为 null 必须先被校验拒绝，不能让它走到拆箱 NPE");
+    }
+
+    @Test
+    void nullRetryNum_rejectsInsteadOfUnboxing() {
+        // retry_num 同样三方言可空。第二个子句单独为真，
+        // 与 origin 为 null 分属 || 的不同操作数，必须各有一条用例。
+        RetryTask task = task(NextPlanTimeStrategyEnum.INCREMENTING, 1);
+        task.setOriginRetryNum(3);
+        task.setRetryNum(null);
+
+        assertThrows(RetryException.class, () -> nextTime(task),
+                "retry_num 为 null 必须先被校验拒绝，不能让它走到拆箱 NPE");
+    }
+
+    @Test
+    void bothCountersNull_rejectsOnTheFirstSubclause() {
+        // 两个 null 同时出现时由第一个子句短路，不应因求值顺序改变行为
+        RetryTask task = task(NextPlanTimeStrategyEnum.INCREMENTING, 1);
+        task.setOriginRetryNum(null);
+        task.setRetryNum(null);
+
+        assertThrows(RetryException.class, () -> nextTime(task));
+    }
+
+    @Test
     void pastSchedule_waitsFromNowInsteadOfCatchingUp() {
         RetryTask task = task(NextPlanTimeStrategyEnum.FIXED, 1);
         task.setNextPlanTime(new Date(System.currentTimeMillis() - 100_000L));
