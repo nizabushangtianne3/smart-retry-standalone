@@ -109,4 +109,80 @@ class SmartExecutorConfigureBindingTest {
         assertEquals(corePoolSize, executor.getCorePoolSize());
         assertEquals(10, executor.getMaxPoolSize());
     }
+
+    /**
+     * 扫描间隔三个 setter 的拒绝分支此前零断言：Spring Boot 绑定外部配置时
+     * 用户填错值（如 {@code max-in-memory: 50}）必须启动失败而不是静默跑。
+     *
+     * <p>三个下界的一致性各不相同，合并成一条会漏掉边界差异：
+     * {@code < 1}、{@code < 2}、{@code < 100}。
+     */
+    @Test
+    void scanSettingsRejectOutOfRangeValues() {
+        SmartExecutorConfigure configure = new SmartExecutorConfigure();
+
+        assertThrows(IllegalArgumentException.class, () -> configure.setTaskFindInterval(0));
+        assertThrows(IllegalArgumentException.class, () -> configure.setTaskFindInterval(-1));
+        assertThrows(IllegalArgumentException.class, () -> configure.setScanPreloadMultiplier(1));
+        assertThrows(IllegalArgumentException.class, () -> configure.setScanPreloadMultiplier(0));
+        assertThrows(IllegalArgumentException.class, () -> configure.setMaxInMemory(99));
+        assertThrows(IllegalArgumentException.class, () -> configure.setMaxInMemory(-1));
+    }
+
+    /**
+     * 下界精确到等号：{@code < 1} / {@code < 2} / {@code < 100} 都意味着下界值本身合法。
+     *
+     * <p>没有这一组放行侧，把任一守卫写成 {@code <= 下界} 也能让拒绝侧全绿。
+     * scanPreloadMultiplier 的下界是 2 而非 1 尤其容易写错。
+     */
+    @Test
+    void scanSettingsAcceptLowerBoundValues() {
+        SmartExecutorConfigure configure = new SmartExecutorConfigure();
+
+        configure.setTaskFindInterval(1);
+        configure.setScanPreloadMultiplier(2);
+        configure.setMaxInMemory(100);
+
+        assertEquals(1, configure.getTaskFindInterval());
+        assertEquals(2, configure.getScanPreloadMultiplier());
+        assertEquals(100, configure.getMaxInMemory());
+    }
+
+    /**
+     * 默认值是外部配置未覆盖时的真实行为：{@code 20 / 2 / 3000}。
+     *
+     * <p>20 与预加载倍数 2 共同决定 preloadWindow = 40s；maxInMemory 3000 是
+     * tryMarkIfBelowLimit 的上限。这两个数此前从未被任何断言固定过。
+     */
+    @Test
+    void scanSettingsDefaultsArePublicContract() {
+        SmartExecutorConfigure configure = new SmartExecutorConfigure();
+
+        assertEquals(20, configure.getTaskFindInterval());
+        assertEquals(2, configure.getScanPreloadMultiplier());
+        assertEquals(3000, configure.getMaxInMemory());
+    }
+
+    /**
+     * 校验必须先于赋值：被拒后字段仍应保持上一次的合法值。
+     *
+     * <p>与 ClearTask 那条同理——若先赋值再校验，绑定失败时会留下半配置状态，
+     * 而默认值恰好落在合法区间内，这个漏洞不会被任何现有用例发现。
+     */
+    @Test
+    void rejectedScanSettingDoesNotMutatePreviousValue() {
+        SmartExecutorConfigure configure = new SmartExecutorConfigure();
+        configure.setTaskFindInterval(7);
+        configure.setScanPreloadMultiplier(3);
+        configure.setMaxInMemory(500);
+
+        assertThrows(IllegalArgumentException.class, () -> configure.setTaskFindInterval(0));
+        assertThrows(IllegalArgumentException.class, () -> configure.setScanPreloadMultiplier(1));
+        assertThrows(IllegalArgumentException.class, () -> configure.setMaxInMemory(99));
+
+        assertEquals(7, configure.getTaskFindInterval());
+        assertEquals(3, configure.getScanPreloadMultiplier());
+        assertEquals(500, configure.getMaxInMemory());
+    }
+
 }

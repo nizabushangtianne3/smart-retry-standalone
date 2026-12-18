@@ -75,8 +75,11 @@ public class RemoteRetryer implements IRetryer {
         retryTask.setStatus(RetryTaskStatus.WAITING.getCode());
         String taskCode = RetryMethodResolver.taskCode(method);
         retryTask.setTaskCode(taskCode);
-        retryTask.setParameters(getArgs());
-        retryTask.setUniqueKey(getUniqueKey(taskCode, getArgs()));
+        // getArgs() 每次都会完整序列化一遍 method 参数（逐个 toJsonStringIgnoreNull
+        // 再整体序列化），两次调用结果必然相同。提取成局部变量省掉一次全量序列化。
+        String serializedArgs = getArgs();
+        retryTask.setParameters(serializedArgs);
+        retryTask.setUniqueKey(getUniqueKey(taskCode, serializedArgs));
         retryTask.setShardingKey(ShardingContextHolder.getRandomShardingIndex());
         retryTask.setNextPlanTimeStrategy(retryable.nextPlanTimeStragy().getCode());
         retryTask.setIntervalSecond(retryable.intervalSecond());

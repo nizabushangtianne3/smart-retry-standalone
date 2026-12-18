@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -155,4 +156,54 @@ class ActiveDedupKeysTest {
         }
         return builder.toString();
     }
+
+    /**
+     * 垂直制表符 {@code \u000B} 是空白集里的第六个成员，此前从未被断言。
+     *
+     * <p>{@code hasActiveBusinessKey} 逐个字符排除 {@code ' ' \t \n \r \f \u000B}。
+     * 既有用例只固定了前五个，删掉 {@code \u000B} 子句后原有五条空白断言依然全绿——
+     * 即这个字符的回归无人守护。判据直接决定 active_dedup_key 是否为 null，
+     * 而 SQL 侧靠它做唯一约束，所以这不是理论边界。
+     */
+    @Test
+    void verticalTabCountsAsBlankInBusinessKeyProbe() {
+        assertFalse(ActiveDedupKeys.hasActiveBusinessKey("\u000B"));
+        assertFalse(ActiveDedupKeys.hasActiveBusinessKey(" \t\n\r\f\u000B"));
+
+        assertNull(ActiveDedupKeys.of("taskCode", "\u000B"));
+        assertNull(ActiveDedupKeys.normalizeUniqueKey("\u000B"));
+    }
+
+    /**
+     * 放行侧：含 {@code \u000B} 不等于一律拒绝，只要有任一非空白字符就启用去重。
+     *
+     * <p>没有这一条，把判据写成"含 \u000B 即空白串"也能让上面两条全绿。
+     */
+    @Test
+    void verticalTabDoesNotDisableDedupWhenMixedWithVisibleText() {
+        assertTrue(ActiveDedupKeys.hasActiveBusinessKey("a\u000Bb"));
+        assertTrue(ActiveDedupKeys.hasActiveBusinessKey("\u000B x"));
+
+        assertNotNull(ActiveDedupKeys.of("taskCode", "\u000B x"));
+        assertEquals("\u000B x", ActiveDedupKeys.normalizeUniqueKey("\u000B x"));
+    }
+
+    /**
+     * 空白集是显式枚举，不是 {@code Character.isWhitespace} 的宽 Unicode 集。
+     *
+     * <p>{@code Character.isWhitespace} 另外认 U+001C/001D/001F/0085/2028 这些
+     * 文件与行分隔符，把它们并进来会让一段含 FS 的可打印业务串被误判成空白，
+     * 静默关掉该任务的去重。这条把显式清单的边界钉住。
+     */
+    @Test
+    void unicodeFileSeparatorsAreNotTreatedAsBlank() {
+        assertTrue(ActiveDedupKeys.hasActiveBusinessKey("\u001C"));
+        assertTrue(ActiveDedupKeys.hasActiveBusinessKey("\u001D\u001F"));
+        assertTrue(ActiveDedupKeys.hasActiveBusinessKey("\u0085"));
+        assertTrue(ActiveDedupKeys.hasActiveBusinessKey("\u2028"));
+        assertTrue(ActiveDedupKeys.hasActiveBusinessKey("\u00A0"));
+
+        assertNotNull(ActiveDedupKeys.of("taskCode", "\u0085x"));
+    }
+
 }
