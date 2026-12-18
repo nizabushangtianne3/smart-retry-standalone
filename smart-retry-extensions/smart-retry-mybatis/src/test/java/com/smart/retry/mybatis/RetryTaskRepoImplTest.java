@@ -38,6 +38,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class RetryTaskRepoImplTest {
 
+
+    /** Integer.MAX_VALUE 秒约合 68 年，早于当前时间这么久才会越过 (int) 上限。 */
+    private static final Date BEFORE_EPOCH_BEYOND_INT_SECONDS =
+            new Date(System.currentTimeMillis() - (Integer.MAX_VALUE + 1L) * 1000L);
     @BeforeEach
     void setUp() {
         ShardingContextHolder.initShardingIndex(Collections.singletonList(0L));
@@ -344,10 +348,82 @@ class RetryTaskRepoImplTest {
         java.util.Arrays.fill(characters, character);
         return new String(characters);
     }
+    @Test
+    void claimRetryTask_withoutExpectedRetryNum_rejectsInsteadOfMatchingNothing() {
+        // 三方言 SQL 都是 and retry_num = #{expectedRetryNum}。expectedRetryNum 为 null 时
+        // 该比较结果是 unknown、WHERE 不匹配，认领会静默返回 0（失败但不报错），
+        // 排查时完全看不出原因。守卫必须把它变成显式失败。
+        RetryTaskRepoImpl repo = new RetryTaskRepoImpl(new StubRetryTaskDao());
+        RetryTaskDO task = new RetryTaskDO();
+        task.setId(7L);
+        task.setExecutor("worker-1");
+
+        assertThrows(IllegalArgumentException.class, () -> repo.claimRetryTask(task));
+    }
+
+    @Test
+    void reviveDeadRetryTask_whenDeadTaskTimeIsNull_rejectsInsteadOfUnboxing() {
+        // deadTimeoutSeconds 的第一个守卫。删掉它会在 deadTaskTime.getTime() 上 NPE，
+        // 而复活逻辑跑在 DeadLetterTask 循环里，NPE 会被外层 catch 吞掉只剩一行 error 日志。
+        RetryTaskRepoImpl repo = new RetryTaskRepoImpl(new StubRetryTaskDao());
+
+        assertThrows(IllegalArgumentException.class, () -> repo.reviveDeadRetryTask(1L, null));
+    }
+
+    @Test
+    void reviveDeadRetryTask_whenTimeoutExceedsIntRange_rejectsInsteadOfTruncating() {
+        // 第二个守卫。Integer.MAX_VALUE 秒约合 68 年，deadTaskTime 必须早于
+        // 当前时间 68 年（即负毫秒、1970 之前）才能越过上限；
+        // 若删掉守卫，(int) 窄化会把大 timeout 截成负数，复活条件彻底失效。
+        RetryTaskRepoImpl repo = new RetryTaskRepoImpl(new StubRetryTaskDao());
+
+        assertThrows(IllegalArgumentException.class,
+                () -> repo.reviveDeadRetryTask(1L, BEFORE_EPOCH_BEYOND_INT_SECONDS));
+    }
+
+    @Test
+    void listAllDeadTask_whenDeadTaskTimeIsNull_rejectsInsteadOfReturningEmpty() {
+        // 同一个 deadTimeoutSeconds 的第二个产品调用方。
+        // 注意这里必须先有分片，否则 listAllDeadTask 会提前返回空列表，根本走不到守卫。
+        RetryTaskRepoImpl repo = new RetryTaskRepoImpl(new StubRetryTaskDao());
+
+        assertThrows(IllegalArgumentException.class, () -> repo.listAllDeadTask(null));
+    }
+
+    @Test
+    void listAllDeadTask_whenTimeoutExceedsIntRange_rejectsInsteadOfTruncating() {
+        RetryTaskRepoImpl repo = new RetryTaskRepoImpl(new StubRetryTaskDao());
+
+        assertThrows(IllegalArgumentException.class, () -> repo.listAllDeadTask(BEFORE_EPOCH_BEYOND_INT_SECONDS));
+    }
+
+    @Test
+    void reviveDeadRetryTask_acceptsTimeoutInsideIntRange() {
+        // 上界之内必须仍然放行，否则守卫会拒掉所有正常复活（这条挡的是"把守卫写坏"）
+        AtomicInteger capturedTimeout = new AtomicInteger(-1);
+        RetryTaskDao dao = new StubRetryTaskDao() {
+            @Override
+            public int reviveTask(Long id, Date deadTaskTime, int timeoutSeconds) {
+                capturedTimeout.set(timeoutSeconds);
+                return 1;
+            }
+        };
+        RetryTaskRepoImpl repo = new RetryTaskRepoImpl(dao);
+
+        assertEquals(1, repo.reviveDeadRetryTask(1L, new Date(System.currentTimeMillis() - 5_000L)));
+        assertTrue(capturedTimeout.get() >= 5 && capturedTimeout.get() <= 6,
+                "5 秒前的超时应换算成 5 或 6 秒，实际: " + capturedTimeout.get());
+    }
+
+
 
     private static class StubRetryTaskDao implements RetryTaskDao {
         private final List<RetryTaskDO> existingTasks;
         private final AtomicInteger insertCount;
+
+        private StubRetryTaskDao() {
+            this(Collections.emptyList(), new AtomicInteger());
+        }
 
         private StubRetryTaskDao(List<RetryTaskDO> existingTasks, AtomicInteger insertCount) {
             this.existingTasks = existingTasks;
