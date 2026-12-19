@@ -40,11 +40,13 @@ class SimpleRetryTaskOperatorValidationTest {
         access = new RecordingRetryTaskAccess();
         RetryConfiguration configuration = new TestRetryConfiguration(access);
         ShardingContextHolder.initShardingIndex(Collections.singletonList(0L));
+        RetryTaskCache.clear();
         operator = new SimpleRetryTaskOperator<>(configuration, new SmartExecutorConfigure());
     }
 
     @AfterEach
     void tearDown() {
+        RetryTaskCache.clear();
         ShardingContextHolder.initShardingIndex(Collections.emptyList());
     }
 
