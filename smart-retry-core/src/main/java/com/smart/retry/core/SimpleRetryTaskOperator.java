@@ -139,7 +139,7 @@ public class SimpleRetryTaskOperator<T> implements RetryTaskOperator<T> {
     }
 
     private void checkRetryCondition(RetryTask task) {
-        if (StringUtils.isEmpty(task.getTaskCode())) {
+        if (StringUtils.isBlank(task.getTaskCode())) {
             throw new RetryException("task code is empty");
         }
         if (task.getRetryNum() == null) {
