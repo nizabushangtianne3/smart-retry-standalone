@@ -2,6 +2,7 @@ package com.smart.retry.core;
 
 import com.smart.retry.common.RetryConfiguration;
 import com.smart.retry.common.RetryTaskAccess;
+import com.smart.retry.common.constant.RetryTaskStatus;
 import com.smart.retry.common.exception.RetryException;
 import com.smart.retry.common.identifier.Identifier;
 import com.smart.retry.common.model.RetryTask;
@@ -16,11 +17,15 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
+import java.lang.reflect.Method;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -85,6 +90,34 @@ class SimpleRetryTaskOperatorValidationTest {
         assertEquals(0, RetryTaskCache.size());
     }
 
+    @ParameterizedTest
+    @MethodSource("statusesExcludingWaitingAndFail")
+    void getTriggerableTask_rejectsDisallowedStatuses(int status) throws Exception {
+        access.task = validTask();
+        access.task.setStatus(status);
+
+        assertNull(invokeGetTriggerableTask(11L));
+    }
+
+    @Test
+    void getTriggerableTask_rejectsExhaustedRetryNum() throws Exception {
+        access.task = validTask();
+        access.task.setRetryNum(0);
+
+        assertNull(invokeGetTriggerableTask(11L));
+    }
+
+    @Test
+    void getTriggerableTask_allowsFailStatusAndResetsItToWaiting() throws Exception {
+        access.task = validTask();
+        access.task.setStatus(RetryTaskStatus.FAIL.getCode());
+
+        RetryTask triggerableTask = invokeGetTriggerableTask(11L);
+
+        assertSame(access.task, triggerableTask);
+        assertEquals(RetryTaskStatus.WAITING.getCode(), triggerableTask.getStatus());
+    }
+
     static Stream<Arguments> invalidBuilders() {
         return Stream.of(
                 Arguments.of("空任务编码", validBuilder().withTaskCode(" "), "task code is empty"),
@@ -103,6 +136,32 @@ class SimpleRetryTaskOperatorValidationTest {
                 .withRetryNum(1)
                 .withDelaySecond(1)
                 .withIntervalSecond(1);
+    }
+
+    private RetryTask invokeGetTriggerableTask(long taskId) throws Exception {
+        Method method = SimpleRetryTaskOperator.class.getDeclaredMethod("getTriggerableTask", long.class);
+        method.setAccessible(true);
+        return (RetryTask) method.invoke(operator, taskId);
+    }
+
+    private static RetryTask validTask() {
+        RetryTask task = new RetryTask();
+        task.setId(11L);
+        task.setTaskCode("operator-trigger-validation");
+        task.setStatus(RetryTaskStatus.WAITING.getCode());
+        task.setRetryNum(1);
+        task.setOriginRetryNum(1);
+        task.setIntervalSecond(1);
+        task.setShardingKey(0L);
+        task.setNextPlanTime(new Date());
+        return task;
+    }
+
+    static Stream<Arguments> statusesExcludingWaitingAndFail() {
+        return Stream.of(
+                Arguments.of(RetryTaskStatus.RUNNING.getCode()),
+                Arguments.of(RetryTaskStatus.SUCCESS.getCode())
+        );
     }
 
     private static final class TestRetryConfiguration implements RetryConfiguration {
@@ -136,6 +195,7 @@ class SimpleRetryTaskOperatorValidationTest {
         private int saveCount;
         private int identifierCount;
         private RetryTask savedTask;
+        private RetryTask task;
 
         @Override
         public long saveRetryTask(RetryTask retryTask) {
@@ -161,7 +221,7 @@ class SimpleRetryTaskOperatorValidationTest {
 
         @Override
         public RetryTask getRetryTask(long taskId) {
-            return null;
+            return task;
         }
 
         @Override
