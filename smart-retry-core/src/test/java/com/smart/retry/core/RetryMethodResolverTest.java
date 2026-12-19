@@ -14,6 +14,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -388,4 +389,114 @@ class RetryMethodResolverTest {
         public void retryMe(String value) {
         }
     }
+
+    // ========== taskCode 的 128 精确边界 ==========
+    // legacy 编码 = 外层二元名(com.smart.retry.core.RetryMethodResolverTest, 44)
+    //             + '$' + 嵌套类名(L) + '#' + 方法名(m) = 46 + L + m
+    // 两条判据阈值不同, 各自需要一对相邻长度的宿主:
+    //   非重载   taskCode.length() <= 128
+    //   重载     taskCode.length() + suffix(17) > 128   等价于 taskCode.length() > 111
+    // 既有两条用例的宿主类名长 77、legacy 实测 129/133, 远超边界,
+    // 所以 <= 改 < 、> 128 改 >= 128 都能让它们全绿。
+    // 类名字符数按"整个嵌套类名"算(含 TaskCodeLimit 这类前缀), 填充长度靠这个反推。
+
+    /** 恰好 128: 非重载分支必须保留 legacy, 不得降级。 */
+    static class TaskCodeLimit128TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT {
+
+        public void single(String value) {
+        }
+    }
+
+    /** 129: 非重载分支必须降级为 m + sha256 前 32 位。 */
+    static class TaskCodeLimit129TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT {
+
+        public void singleX(String value) {
+        }
+    }
+
+    /** 111 + 17 = 128: 重载分支必须保留后缀, 不得降级。 */
+    static class TaskCodeSuffixAtCap111TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT {
+
+        public void keyedvalue(String value) {
+        }
+
+        public void keyedvalue(String value, int count) {
+        }
+    }
+
+    /** 112 + 17 = 129: 重载分支必须降级为短编码。 */
+    static class TaskCodeSuffixOverCap112TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT {
+
+        public void keyedvalue(String value) {
+        }
+
+        public void keyedvalue(String value, int count) {
+        }
+    }
+
+    @Test
+    void taskCodeAtExactLimitKeepsLegacyForm() throws Exception {
+        Method method = TaskCodeLimit128TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT.class.getDeclaredMethod("single", String.class);
+        String legacy = RetryMethodResolver.legacyTaskCode(method);
+        assertEquals(128, legacy.length(),
+                () -> "宿主类名必须让 legacy 恰好 128, 实际 " + legacy.length());
+
+        String code = RetryMethodResolver.taskCode(method);
+
+        assertEquals(legacy, code, () -> "恰好 128 是合法长度, 不得降级: " + code);
+        assertFalse(code.startsWith("m"), () -> "128 不应触发短编码前缀 m: " + code);
+        assertTrue(code.contains("#"), () -> "legacy 编码必须保留 # 分隔: " + code);
+    }
+
+    @Test
+    void taskCodeOneOverLimitFallsBackToShortForm() throws Exception {
+        Method method = TaskCodeLimit129TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT.class.getDeclaredMethod("singleX", String.class);
+        String legacy = RetryMethodResolver.legacyTaskCode(method);
+        assertEquals(129, legacy.length(),
+                () -> "宿主类名必须让 legacy 恰好 129, 实际 " + legacy.length());
+
+        String code = RetryMethodResolver.taskCode(method);
+
+        assertEquals(33, code.length(), () -> "129 应降级为 m + sha256 前 32 位: " + code);
+        assertTrue(code.startsWith("m"));
+        assertFalse(code.contains("#"), () -> "短编码不应再含 legacy 的 # 分隔: " + code);
+        assertNotEquals(legacy, code, () -> "降级后不应仍等于 legacy: " + code);
+    }
+
+    @Test
+    void taskCodeWithSignatureAtExactCapKeepsSuffix() throws Exception {
+        Method method = TaskCodeSuffixAtCap111TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT.class.getDeclaredMethod(
+                "keyedvalue", String.class);
+        String legacy = RetryMethodResolver.legacyTaskCode(method);
+        assertEquals(111, legacy.length(),
+                () -> "重载分支宿主类名必须让 legacy 恰好 111, 实际 " + legacy.length());
+        assertEquals(128, legacy.length() + 17,
+                () -> "111 + 17 必须恰好压在 128 边界上");
+
+        String code = RetryMethodResolver.taskCode(method);
+
+        assertEquals(legacy.length() + 17, code.length(),
+                () -> "恰好压线的重载编码必须保留后缀: " + code.length());
+        assertTrue(code.startsWith(legacy), () -> "保留后缀时必须是 legacy + suffix: " + code);
+        assertTrue(code.indexOf('#') > 0,
+                () -> "legacy 与后缀用一个 # 连接, 分隔符必须在中间: " + code);
+    }
+
+    @Test
+    void taskCodeWithSignatureOneOverCapFallsBackToShortForm() throws Exception {
+        Method method = TaskCodeSuffixOverCap112TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT.class.getDeclaredMethod(
+                "keyedvalue", String.class);
+        String legacy = RetryMethodResolver.legacyTaskCode(method);
+        assertEquals(112, legacy.length(),
+                () -> "重载分支宿主类名必须让 legacy 恰好 112, 实际 " + legacy.length());
+        assertEquals(129, legacy.length() + 17,
+                () -> "112 + 17 必须正好越过 128 边界");
+
+        String code = RetryMethodResolver.taskCode(method);
+
+        assertEquals(33, code.length(), () -> "越过边界必须降级为短编码: " + code.length());
+        assertTrue(code.startsWith("m"));
+        assertFalse(code.contains("#"), () -> "降级后不应再含签名后缀: " + code);
+    }
+
 }

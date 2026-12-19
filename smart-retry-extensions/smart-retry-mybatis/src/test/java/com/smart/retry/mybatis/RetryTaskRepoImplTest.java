@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -580,4 +581,54 @@ class RetryTaskRepoImplTest {
             throw new UnsupportedOperationException();
         }
     }
+
+    /**
+     * 两条业务键守卫的异常消息必须各自指向自己的字段。
+     *
+     * <p>原有两条超限用例（{@code saveRetryTask_whenBusinessKeyExceedsColumnLengths_rejectsWithoutDatabaseAccess}
+     * 与 {@code saveRetryTask_whenUnicodeExceedsDatabaseCharacterLimit_rejects}）都只用
+     * {@code assertThrows(RetryException.class, ...)}，不断言消息。实测把
+     * {@code validateBusinessKeys} 里两条 throw 的消息对调后，全仓 9 模块全量测试仍然全绿——
+     * 即两条消息此前无人守护。
+     *
+     * <p>消息对调在真机上很难被发现：调用方看到的是"超限被拒"，只是排错时被指向错的字段。
+     */
+    @Test
+    void businessKeyGuardsReportTheirOwnField() {
+        RetryTaskRepoImpl repo = new RetryTaskRepoImpl(
+                new StubRetryTaskDao(Collections.emptyList(), new AtomicInteger()));
+
+        // taskCode 超限：消息必须讲 taskCode，不能拿 uniqueKey 的文案
+        RetryTaskDO longTaskCode = task(null);
+        longTaskCode.setTaskCode(repeat('t', 129));
+        RetryException taskCodeFailure = assertThrows(RetryException.class,
+                () -> repo.saveRetryTask(longTaskCode));
+        assertEquals("taskCode must contain 1 to 128 characters", taskCodeFailure.getMessage(),
+                () -> "taskCode 超限必须报 taskCode 的文案, 实际: " + taskCodeFailure.getMessage());
+
+        // uniqueKey 超限：消息必须讲 uniqueKey
+        RetryTaskDO longUniqueKey = task(null);
+        longUniqueKey.setUniqueKey(repeat('u', 65));
+        RetryException uniqueKeyFailure = assertThrows(RetryException.class,
+                () -> repo.saveRetryTask(longUniqueKey));
+        assertEquals("uniqueKey must contain at most 64 characters", uniqueKeyFailure.getMessage(),
+                () -> "uniqueKey 超限必须报 uniqueKey 的文案, 实际: " + uniqueKeyFailure.getMessage());
+    }
+
+    /**
+     * 放行侧：taskCode 恰好 128、uniqueKey 恰好 64 都必须合法。
+     *
+     * <p>没有这一条，把两个上界写成 {@code >=} 也能让拒绝侧全绿——而那会让最大合法长度被无谓拒绝。
+     */
+    @Test
+    void businessKeysAtExactColumnLimitsAreAccepted() {
+        RetryTaskDO boundary = task(null);
+        boundary.setTaskCode(repeat('t', 128));
+        boundary.setUniqueKey(repeat('u', 64));
+
+        assertDoesNotThrow(() -> new RetryTaskRepoImpl(
+                new StubRetryTaskDao(Collections.emptyList(), new AtomicInteger()))
+                .saveRetryTask(boundary));
+    }
+
 }
