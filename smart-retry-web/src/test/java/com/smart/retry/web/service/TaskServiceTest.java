@@ -24,6 +24,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DuplicateKeyException;
 
 import java.sql.SQLException;
+import java.util.Date;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -80,6 +81,109 @@ class TaskServiceTest {
                 () -> service.updateTask(request(RetryTaskStatus.WAITING.getCode(), 2)));
 
         assertEquals(409, failure.getCode());
+    }
+
+    @Test
+    void updateRejectsMissingTaskBeforeGuard() {
+        when(taskDao.selectById(1L)).thenReturn(null);
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> service.updateTask(request(RetryTaskStatus.FAIL.getCode(), 2)));
+
+        assertEquals(404, failure.getCode());
+        verify(taskDao, never()).updateIfUnchanged(any(), anyInt(), anyInt());
+    }
+
+    @Test
+    void updateRejectsRunningTask() {
+        when(taskDao.selectById(1L)).thenReturn(task(RetryTaskStatus.RUNNING.getCode(), 2));
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> service.updateTask(request(RetryTaskStatus.FAIL.getCode(), 2)));
+
+        assertEquals(409, failure.getCode());
+        verify(taskDao, never()).updateIfUnchanged(any(), anyInt(), anyInt());
+    }
+
+    @Test
+    void updatePassesProvidedNextPlanTime() {
+        RetryTaskDO persisted = task(RetryTaskStatus.FAIL.getCode(), 2);
+        Date nextPlanTime = new Date(123456789L);
+        when(taskDao.selectById(1L)).thenReturn(persisted);
+        when(taskDao.updateIfUnchanged(any(), anyInt(), anyInt())).thenReturn(1);
+
+        TaskUpdateRequest request = request(RetryTaskStatus.FAIL.getCode(), 2);
+        request.setNextPlanTime(nextPlanTime);
+        service.updateTask(request);
+
+        ArgumentCaptor<RetryTaskDO> captor = ArgumentCaptor.forClass(RetryTaskDO.class);
+        verify(taskDao).updateIfUnchanged(captor.capture(), anyInt(), anyInt());
+        assertEquals(nextPlanTime, captor.getValue().getNextPlanTime());
+    }
+
+    @Test
+    void updateInitializesOriginRetryNumWhenMissing() {
+        RetryTaskDO persisted = task(RetryTaskStatus.SUCCESS.getCode(), 2);
+        persisted.setOriginRetryNum(null);
+        when(taskDao.selectById(1L)).thenReturn(persisted);
+        when(taskDao.updateIfUnchanged(any(), anyInt(), anyInt())).thenReturn(1);
+
+        service.updateTask(request(RetryTaskStatus.WAITING.getCode(), 5));
+
+        ArgumentCaptor<RetryTaskDO> captor = ArgumentCaptor.forClass(RetryTaskDO.class);
+        verify(taskDao).updateIfUnchanged(captor.capture(), anyInt(), anyInt());
+        assertEquals(5, captor.getValue().getRetryNum());
+        assertEquals(5, captor.getValue().getOriginRetryNum());
+    }
+
+    @Test
+    void updateRejectsOverflowingAdjustedOriginRetryNum() {
+        RetryTaskDO persisted = task(RetryTaskStatus.FAIL.getCode(), 0);
+        persisted.setOriginRetryNum(Integer.MAX_VALUE);
+        when(taskDao.selectById(1L)).thenReturn(persisted);
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> service.updateTask(request(RetryTaskStatus.WAITING.getCode(), 100)));
+
+        assertEquals(400, failure.getCode());
+        verify(taskDao, never()).updateIfUnchanged(any(), anyInt(), anyInt());
+    }
+
+    @Test
+    void updateValidatesJsonBeforeSavingParam() {
+        when(taskDao.selectById(1L)).thenReturn(task(RetryTaskStatus.FAIL.getCode(), 2));
+        TaskUpdateRequest request = request(RetryTaskStatus.FAIL.getCode(), 2);
+        request.setParam("{invalid");
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> service.updateTask(request));
+
+        assertEquals(400, failure.getCode());
+        assertTrue(failure.getMessage().contains("参数不是有效的JSON格式"));
+        verify(taskDao, never()).updateIfUnchanged(any(), anyInt(), anyInt());
+    }
+
+    @Test
+    void updateRejectsRunningStatusInput() {
+        when(taskDao.selectById(1L)).thenReturn(task(RetryTaskStatus.FAIL.getCode(), 2));
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> service.updateTask(request(RetryTaskStatus.RUNNING.getCode(), 2)));
+
+        assertEquals(400, failure.getCode());
+        verify(taskDao, never()).updateIfUnchanged(any(), anyInt(), anyInt());
+    }
+
+    @Test
+    void updateRejectsUnsupportedStatusInput() {
+        when(taskDao.selectById(1L)).thenReturn(task(RetryTaskStatus.FAIL.getCode(), 2));
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> service.updateTask(request(99, 2)));
+
+        assertEquals(400, failure.getCode());
+        assertTrue(failure.getMessage().contains("不支持的任务状态: 99"));
+        verify(taskDao, never()).updateIfUnchanged(any(), anyInt(), anyInt());
     }
 
     @Test
@@ -430,6 +534,79 @@ class TaskServiceTest {
     }
 
     @Test
+    void createRejectsInvalidJson() {
+        TaskCreateRequest request = createRequest();
+        request.setParam("{invalid");
+
+        BusinessException failure = assertThrows(BusinessException.class, () -> service.createTask(request));
+
+        assertEquals(400, failure.getCode());
+        assertTrue(failure.getMessage().contains("参数不是有效的JSON格式"));
+        verify(taskDao, never()).insert(any());
+    }
+
+    @Test
+    void createRejectsMissingTaskCode() {
+        TaskCreateRequest request = createRequest();
+        request.setTaskCode(" ");
+
+        BusinessException failure = assertThrows(BusinessException.class, () -> service.createTask(request));
+
+        assertEquals(400, failure.getCode());
+        assertTrue(failure.getMessage().contains("taskCode长度必须为1到128个字符"));
+        verify(taskDao, never()).insert(any());
+    }
+
+    @Test
+    void createRejectsInvalidRetryNum() {
+        TaskCreateRequest request = createRequest();
+        request.setRetryNum(0);
+
+        BusinessException failure = assertThrows(BusinessException.class, () -> service.createTask(request));
+
+        assertEquals(400, failure.getCode());
+        assertTrue(failure.getMessage().contains("重试次数必须在1到100之间"));
+        verify(taskDao, never()).insert(any());
+    }
+
+    @Test
+    void createRejectsNonPositiveInterval() {
+        TaskCreateRequest request = createRequest();
+        request.setIntervalSecond(0);
+
+        BusinessException failure = assertThrows(BusinessException.class, () -> service.createTask(request));
+
+        assertEquals(400, failure.getCode());
+        assertTrue(failure.getMessage().contains("执行间隔必须大于0"));
+        verify(taskDao, never()).insert(any());
+    }
+
+    @Test
+    void createRejectsUnsupportedStrategy() {
+        TaskCreateRequest request = createRequest();
+        request.setNextPlanTimeStrategy(0);
+
+        BusinessException failure = assertThrows(BusinessException.class, () -> service.createTask(request));
+
+        assertEquals(400, failure.getCode());
+        assertTrue(failure.getMessage().contains("不支持的执行策略"));
+        verify(taskDao, never()).insert(any());
+    }
+
+    @Test
+    void createRejectsBlankShardingInstance() {
+        RetryShardingDO sharding = new RetryShardingDO();
+        sharding.setInstanceId(" ");
+        when(shardingDao.selectById(1L)).thenReturn(sharding);
+
+        BusinessException failure = assertThrows(BusinessException.class, () -> service.createTask(createRequest()));
+
+        assertEquals(409, failure.getCode());
+        assertTrue(failure.getMessage().contains("执行实例不存在或已失效"));
+        verify(taskDao, never()).insert(any());
+    }
+
+    @Test
     void queryPassesCreatorAndLoadsShardingsInOneBatch() {
         RetryTaskDO first = task(RetryTaskStatus.WAITING.getCode(), 2);
         first.setShardingKey(1L);
@@ -501,6 +678,37 @@ class TaskServiceTest {
 
         assertEquals(409, failure.getCode());
         verify(taskDao, never()).deleteById(anyLong());
+    }
+
+    @Test
+    void deleteInvokesAtomicDeleteWhenTaskCanBeRemoved() {
+        when(taskDao.selectById(1L)).thenReturn(task(RetryTaskStatus.FAIL.getCode(), 1));
+        when(taskDao.deleteById(1L)).thenReturn(1);
+
+        service.deleteTask(1L);
+
+        verify(taskDao).deleteById(1L);
+    }
+
+    @Test
+    void batchDeleteAcceptsNullOrEmptyListWithoutDaoCall() {
+        service.batchDeleteTasks(null);
+        service.batchDeleteTasks(Collections.emptyList());
+
+        verify(taskDao, never()).selectByIds(anyList());
+        verify(taskDao, never()).batchDeleteByIds(any());
+    }
+
+    @Test
+    void batchDeleteRejectsNullIdBeforeDaoCall() {
+        List<Long> ids = Arrays.asList(1L, null);
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> service.batchDeleteTasks(ids));
+
+        assertEquals(400, failure.getCode());
+        verify(taskDao, never()).selectByIds(anyList());
+        verify(taskDao, never()).batchDeleteByIds(any());
     }
 
     /**
@@ -587,6 +795,48 @@ class TaskServiceTest {
 
         assertEquals("1", result.getList().get(0).getShardingInfo(),
                 () -> "instanceId 为空时不得渲染成 null(x)，必须退回 shardingKey");
+    }
+
+    @Test
+    void queryMapsRequestFieldsAndDeduplicatesShardingKeys() {
+        RetryTaskDO persisted = task(RetryTaskStatus.WAITING.getCode(), 2);
+        persisted.setShardingKey(7L);
+        when(taskDao.countByQuery(any())).thenReturn(1);
+        when(taskDao.selectByQuery(any())).thenReturn(Collections.singletonList(persisted));
+        when(shardingDao.selectByIds(anyList())).thenReturn(Collections.emptyList());
+
+        TaskQueryRequest request = new TaskQueryRequest();
+        request.setId(11L);
+        request.setTaskCode("orders");
+        request.setTaskDesc("order retry");
+        request.setStatus(RetryTaskStatus.WAITING.getCode());
+        request.setShardingKey(7L);
+        request.setCreator("custom");
+        Date createdStart = new Date(1L);
+        Date createdEnd = new Date(2L);
+        request.setGmtCreateStart(createdStart);
+        request.setGmtCreateEnd(createdEnd);
+        request.setPageNum(2);
+        request.setPageSize(10);
+
+        PageResult<TaskVO> result = service.queryTasks(request);
+
+        ArgumentCaptor<RetryTaskQuery> captor = ArgumentCaptor.forClass(RetryTaskQuery.class);
+        verify(taskDao).countByQuery(captor.capture());
+        RetryTaskQuery query = captor.getValue();
+        assertEquals(10, query.getOffset());
+        assertEquals(10, query.getLimit());
+        assertEquals(11L, query.getId());
+        assertEquals("orders", query.getTaskCode());
+        assertEquals("order retry", query.getTaskDesc());
+        assertEquals(RetryTaskStatus.WAITING.getCode(), query.getStatus());
+        assertEquals("custom", query.getCreator());
+        assertEquals(Collections.singletonList(7L), query.getShardingKeyList());
+        assertEquals(createdStart, query.getMinGmtCreate());
+        assertEquals(createdEnd, query.getMaxGmtCreate());
+        assertEquals(2, result.getPageNum());
+        assertEquals(10, result.getPageSize());
+        assertEquals("7", result.getList().get(0).getShardingInfo());
     }
 
     /**
