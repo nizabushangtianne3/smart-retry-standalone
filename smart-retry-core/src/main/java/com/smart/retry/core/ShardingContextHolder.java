@@ -36,6 +36,26 @@ public class ShardingContextHolder {
         }
     }
 
+    /**
+     * 判断指定分片是否属于当前实例。
+     *
+     * @param shard  分片索引
+     * @param onRead 命中读锁后的回调，用于验证真实读取路径；可为 null
+     * @return true=当前实例负责该分片，false=不属于或未初始化
+     */
+    public static boolean containsShard(Long shard, Runnable onRead) {
+        try {
+            readLock.lock();
+            boolean found = shardingIndexSet.contains(shard);
+            if (found && onRead != null) {
+                onRead.run();
+            }
+            return found;
+        } finally {
+            readLock.unlock();
+        }
+    }
+
     public static void initShardingIndex(List<Long> shardingIndexList) {
         try {
             writeLock.lock();

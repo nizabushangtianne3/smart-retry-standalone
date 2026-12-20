@@ -527,8 +527,7 @@ public class SimpleContainer implements RetryContainer {
                     return false;
                 }
             }
-            List<Long> shardingIndexList = ShardingContextHolder.shardingIndex();
-            if (shardingIndexList == null || !shardingIndexList.contains(dbTask.getShardingKey())) {
+            if (!ShardingContextHolder.containsShard(dbTask.getShardingKey(), null)) {
                 return false;
             }
             return true;
@@ -617,12 +616,7 @@ public class SimpleContainer implements RetryContainer {
      * @return true=当前实例负责该分片
      */
     static boolean checkShardingInMemory(RetryTask task) {
-        List<Long> shardingIndexList = ShardingContextHolder.shardingIndex();
-        // 分片为空表示当前实例没有可处理的分片，不能提前放行，否则可能执行其他实例的任务。
-        if (shardingIndexList.isEmpty()) {
-            return false;
-        }
-        return shardingIndexList.contains(task.getShardingKey());
+        return ShardingContextHolder.containsShard(task.getShardingKey(), null);
     }
 
     class ClearTask implements Runnable {

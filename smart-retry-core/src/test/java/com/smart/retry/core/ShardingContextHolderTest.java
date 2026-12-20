@@ -8,8 +8,10 @@ import org.junit.jupiter.api.Test;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -72,5 +74,24 @@ class ShardingContextHolderTest {
 
         assertTrue(ShardingContextHolder.shardingIndex().isEmpty(),
                 () -> "空集合的读取必须返回空列表，不得抛异常破坏只读调用方");
+    }
+
+    @Test
+    void containsShardReadsCurrentSnapshotWithoutAllocation() {
+        AtomicBoolean firstQuery = new AtomicBoolean();
+        ShardingContextHolder.initShardingIndex(List.of(0L, 1L, 2L));
+
+        assertTrue(ShardingContextHolder.containsShard(0L, () -> firstQuery.getAndSet(true)),
+                "当前实例持有的分片必须命中");
+        assertTrue(firstQuery.get(), "免复制查询必须真正读到分片状态");
+
+        assertFalse(ShardingContextHolder.containsShard(99L, () -> {
+        }), "外部分片不得命中");
+
+        ShardingContextHolder.initShardingIndex(List.of(3L));
+        assertFalse(ShardingContextHolder.containsShard(0L, () -> {
+        }), "重新初始化后旧分片不得命中");
+        assertTrue(ShardingContextHolder.containsShard(3L, () -> {
+        }));
     }
 }
