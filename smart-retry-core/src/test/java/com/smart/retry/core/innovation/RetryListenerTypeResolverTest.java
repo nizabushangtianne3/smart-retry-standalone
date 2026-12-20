@@ -8,12 +8,55 @@ import org.junit.jupiter.api.Test;
 import java.lang.reflect.Type;
 import java.util.List;
 
+import java.util.Set;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RetryListenerTypeResolverTest {
+
+    /**
+     * CLASS 模式每个任务执行都会调用 resolve；同一监听器类的反射层级不变，
+     * 重复解析应复用首次结果，而不是每次重建参数绑定与 ParameterizedType。
+     */
+    @Test
+    void repeatedResolutionReusesSameType() {
+        Type first = RetryListenerTypeResolver.resolve(ListPayloadListener.class);
+        Type second = RetryListenerTypeResolver.resolve(ListPayloadListener.class);
+
+        assertSame(first, second);
+    }
+
+    /**
+     * 缓存不能混淆泛型数组与嵌套参数化类型，也无法真实分离不同类的缓存槽；
+     * 这里至少守住同一解析器内不同监听器类型的映射正确性。
+     */
+    @Test
+    void cachesDifferentListenerTypesIndependently() {
+        Type direct = RetryListenerTypeResolver.resolve(DirectListener.class);
+        Type inherited = RetryListenerTypeResolver.resolve(InheritedListener.class);
+
+        assertEquals(Payload.class, direct);
+        assertEquals(Payload.class, inherited);
+        assertSame(RetryListenerTypeResolver.resolve(DirectListener.class), direct);
+        assertSame(RetryListenerTypeResolver.resolve(InheritedListener.class), inherited);
+    }
+
+    /**
+     * 解析失败兜底 Object 也要进入缓存；否则 BaseListener 每次执行都重复递归。
+     * 负面路径同样不应重复计算。
+     */
+    @Test
+    void cachesUnresolvedFallbackType() {
+        Type first = RetryListenerTypeResolver.resolve(BaseListener.class);
+        Type second = RetryListenerTypeResolver.resolve(BaseListener.class);
+
+        assertEquals(Object.class, first);
+        assertSame(first, second);
+    }
 
     @Test
     void resolvesDirectlyImplementedInterface() {

@@ -9,6 +9,7 @@ import java.lang.reflect.TypeVariable;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * @Author Codex
@@ -17,23 +18,16 @@ import java.util.Map;
  */
 final class RetryListenerTypeResolver {
 
+    private static final Map<Class<?>, Type> RESOLVED_TYPES = new ConcurrentHashMap<>();
+
     private RetryListenerTypeResolver() {
     }
 
     static Type resolve(Class<?> listenerClass) {
-        Type resolved = resolveHierarchy(listenerClass, Collections.emptyMap());
-        return resolved == null ? Object.class : resolved;
-    }
-
-    private static Type resolveHierarchy(Class<?> currentClass, Map<TypeVariable<?>, Type> bindings) {
-        for (Type genericInterface : currentClass.getGenericInterfaces()) {
-            Type resolved = resolveHierarchy(genericInterface, bindings);
-            if (resolved != null) {
-                return resolved;
-            }
-        }
-        Type genericSuperclass = currentClass.getGenericSuperclass();
-        return genericSuperclass == null ? null : resolveHierarchy(genericSuperclass, bindings);
+        return RESOLVED_TYPES.computeIfAbsent(listenerClass, key -> {
+            Type resolved = resolveHierarchy(key, Collections.emptyMap());
+            return resolved == null ? Object.class : resolved;
+        });
     }
 
     private static Type resolveHierarchy(Type hierarchyType, Map<TypeVariable<?>, Type> parentBindings) {
@@ -55,6 +49,17 @@ final class RetryListenerTypeResolver {
             return substitute(bindings.get(variables[0]), bindings);
         }
         return resolveHierarchy(rawClass, bindings);
+    }
+
+    private static Type resolveHierarchy(Class<?> currentClass, Map<TypeVariable<?>, Type> bindings) {
+        for (Type genericInterface : currentClass.getGenericInterfaces()) {
+            Type resolved = resolveHierarchy(genericInterface, bindings);
+            if (resolved != null) {
+                return resolved;
+            }
+        }
+        Type genericSuperclass = currentClass.getGenericSuperclass();
+        return genericSuperclass == null ? null : resolveHierarchy(genericSuperclass, bindings);
     }
 
     private static Type substitute(Type type, Map<TypeVariable<?>, Type> bindings) {
