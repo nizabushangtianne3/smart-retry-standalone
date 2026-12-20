@@ -19,6 +19,9 @@ import java.util.List;
  */
 public class JsonSerializer implements SmartSerializer {
 
+    private static final DefaultParameterNameDiscoverer PARAMETER_NAME_DISCOVERER =
+            new DefaultParameterNameDiscoverer();
+
     @Override
     public String serializer(Method method, Object[] args) {
         Parameter[] parameters = method.getParameters();
@@ -27,8 +30,7 @@ public class JsonSerializer implements SmartSerializer {
         if (parameters == null || parameters.length == 0) {
             return GsonTool.toJsonString(objectList);
         }
-        DefaultParameterNameDiscoverer defaultParameterNameDiscoverer = new DefaultParameterNameDiscoverer();
-        String[] names = defaultParameterNameDiscoverer.getParameterNames(method);
+        String[] names = PARAMETER_NAME_DISCOVERER.getParameterNames(method);
         for (int i = 0; i < args.length; i++) {
             SerializerObject serializerObject = new SerializerObject();
             serializerObject.setIndex(i);
