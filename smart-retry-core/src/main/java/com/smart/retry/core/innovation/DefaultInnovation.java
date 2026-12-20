@@ -353,12 +353,9 @@ public class DefaultInnovation implements SmartInnovation {
         notifyContext.setThrowable(throwable);
         //1.m每次执行结束
         Arrays.stream(clazzs).forEach(clazz -> {
-            RetryTaskNotify notify = retryTaskNotifyMap.get(clazz);
+            RetryTaskNotify notify = generateNotify(taskCode, clazz);
             if (notify == null) {
-                notify = generateNotify(taskCode, clazz);
-                if (notify == null) {
-                    return;
-                }
+                return;
             }
             try {
                 notify.oneTimeNotify(notifyContext);
@@ -376,15 +373,20 @@ public class DefaultInnovation implements SmartInnovation {
     }
 
     private static RetryTaskNotify generateNotify(String taskCode, Class<? extends RetryTaskNotify> clazz) {
-        RetryTaskNotify notify = null;
-        try {
-            notify = clazz.newInstance();
-        } catch (Exception e) {
-            LOGGER.warn("[DefaultInnovation#notify] notify instance error,taskCode:{} ", taskCode, e);
+        RetryTaskNotify notify = retryTaskNotifyMap.get(clazz);
+        if (notify != null) {
             return notify;
         }
-        retryTaskNotifyMap.put(clazz, notify);
-        return notify;
+        return retryTaskNotifyMap.computeIfAbsent(clazz, key -> createNotify(taskCode, key));
+    }
+
+    private static RetryTaskNotify createNotify(String taskCode, Class<? extends RetryTaskNotify> clazz) {
+        try {
+            return clazz.newInstance();
+        } catch (Exception exception) {
+            LOGGER.warn("[DefaultInnovation#notify] notify instance error,taskCode:{} ", taskCode, exception);
+            return null;
+        }
     }
 
 }
