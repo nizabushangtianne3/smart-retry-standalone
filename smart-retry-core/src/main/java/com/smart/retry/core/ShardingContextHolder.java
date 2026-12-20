@@ -78,7 +78,7 @@ public class ShardingContextHolder {
             if (shardingIndexSet.isEmpty()) {
                 throw new RetryException("sharding index is not init");
             }
-            return shardingIndex().get(0);
+            return shardingIndexSet.iterator().next();
         } finally {
             readLock.unlock();
         }
