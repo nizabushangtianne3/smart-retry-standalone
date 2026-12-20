@@ -41,8 +41,10 @@ public class RetryClassScanner implements RetryScanner {
         if (retryableOnClass == null) {
             return;
         }
+        String taskCode = retryableOnClass.taskCode();
         RetryTaskObject retryTaskObject =
                 RetryTaskObject.of().withBeanObj(bean)
+                        .withTaskCode(taskCode)
                         .withRetryTaskNotify(retryableOnClass.retryTaskNotifies())
                         .withRetryType(RetryTaskTypeEnum.CLASS);
         Method[] methods = bean.getClass().getMethods();
@@ -56,7 +58,6 @@ public class RetryClassScanner implements RetryScanner {
             }
         }
 
-        String taskCode = retryableOnClass.taskCode();
         RetryCache.put(taskCode, retryTaskObject);
     }
 }
