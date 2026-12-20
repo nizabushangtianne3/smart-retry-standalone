@@ -1,5 +1,9 @@
 package com.smart.retry.core;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.smart.retry.common.RetryConfiguration;
 import com.smart.retry.common.RetryTaskAccess;
 import com.smart.retry.common.identifier.Identifier;
@@ -7,6 +11,7 @@ import com.smart.retry.common.model.RetryTask;
 import com.smart.retry.common.serializer.SmartSerializer;
 import com.smart.retry.core.config.SmartExecutorConfigure;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import java.util.Collections;
 import java.util.Date;
@@ -15,6 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SimpleContainerClearTaskTest {
 
@@ -47,6 +53,62 @@ class SimpleContainerClearTaskTest {
         assertEquals(1, access.callCount.get());
     }
 
+    @Test
+    void run_logsInfoWhenEnabledAndNothingWhenDisabled() {
+        RecordingHistoryAccess access = new RecordingHistoryAccess();
+        SmartExecutorConfigure configure = new SmartExecutorConfigure();
+        configure.getClearTask().setBeforeDays(9);
+        configure.getClearTask().setLimitRows(20);
+        SimpleContainer container = new SimpleContainer(new TestRetryConfiguration(access), configure);
+        SimpleContainer.ClearTask clearTask = container.new ClearTask();
+
+        configure.setLogger(false);
+        ListAppender<ILoggingEvent> appender = attachListAppender();
+        try {
+            clearTask.run();
+            assertEquals(0, appender.list.size(), "INFO 日志必须受 logger 开关控制");
+        } finally {
+            detachListAppender(appender);
+        }
+
+        access.callCount.set(0);
+        configure.setLogger(true);
+        appender = attachListAppender();
+        try {
+            clearTask.run();
+            assertEquals(1, appender.list.size());
+            ILoggingEvent event = appender.list.get(0);
+            assertEquals(Level.INFO, event.getLevel());
+            String message = event.getFormattedMessage();
+            assertTrue(message.contains("delete expired retry task count 3"));
+            assertTrue(message.contains("expire days 9"));
+            assertTrue(message.contains("limit rows 20"));
+        } finally {
+            detachListAppender(appender);
+        }
+    }
+
+    @Test
+    void run_alwaysLogsCleanupFailureAsError() {
+        RecordingHistoryAccess access = new RecordingHistoryAccess();
+        access.failure = new IllegalStateException("cleanup error for assertion");
+        SimpleContainer container = new SimpleContainer(
+                new TestRetryConfiguration(access), new SmartExecutorConfigure());
+        SimpleContainer.ClearTask clearTask = container.new ClearTask();
+        ListAppender<ILoggingEvent> appender = attachListAppender();
+
+        try {
+            assertDoesNotThrow(clearTask::run);
+            assertEquals(1, appender.list.size());
+            ILoggingEvent event = appender.list.get(0);
+            assertEquals(Level.ERROR, event.getLevel());
+            assertTrue(event.getFormattedMessage().contains("[ClearTask#run] error"));
+            assertEquals(access.failure.getMessage(), event.getThrowableProxy().getMessage());
+        } finally {
+            detachListAppender(appender);
+        }
+    }
+
     private static final class TestRetryConfiguration implements RetryConfiguration {
         private final RecordingHistoryAccess access;
 
@@ -68,6 +130,19 @@ class SimpleContainerClearTaskTest {
         public SmartSerializer getSmartSerializer() {
             return null;
         }
+    }
+
+    private static ListAppender<ILoggingEvent> attachListAppender() {
+        Logger logger = (Logger) LoggerFactory.getLogger(SimpleContainer.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        return appender;
+    }
+
+    private static void detachListAppender(ListAppender<ILoggingEvent> appender) {
+        Logger logger = (Logger) LoggerFactory.getLogger(SimpleContainer.class);
+        logger.detachAppender(appender);
     }
 
     private static final class RecordingHistoryAccess implements RetryTaskAccess {
