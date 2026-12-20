@@ -24,6 +24,9 @@ public class RetryTaskCache {
      * @return true=标记成功（任务不存在），false=已在内存中
      */
     public synchronized static boolean tryMark(String taskKey) {
+        if (IN_MEMORY_TASKS.containsKey(taskKey)) {
+            return false;
+        }
         return markIfAbsent(taskKey, new Placeholder(new Object()));
     }
 
@@ -39,6 +42,9 @@ public class RetryTaskCache {
      */
     public synchronized static boolean tryMarkIfBelowLimit(String taskKey, int max) {
         if (IN_MEMORY_TASKS.size() >= max) {
+            return false;
+        }
+        if (IN_MEMORY_TASKS.containsKey(taskKey)) {
             return false;
         }
         return markIfAbsent(taskKey, new Placeholder(new Object()));
