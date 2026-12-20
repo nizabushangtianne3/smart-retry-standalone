@@ -274,17 +274,9 @@ public class DefaultInnovation implements SmartInnovation {
         RetryTaskTypeEnum retryTaskTypeEnum = taskObject.getRetryType();
 
         if (retryTaskTypeEnum == RetryTaskTypeEnum.CLASS) {
-            Object parameterValue = null;
-            if (retryTask.getParameters() == null) {
-                parameterValue = null;
-            }
             Type type = getRealType(taskObject);
-
-            parameterValue = GsonTool.fromJson(retryTask.getParameters(), type);
-            Object[] args = new Object[1];
-            args[0] = parameterValue;
-
-            return invokeRetryLinstener(taskObject, args[0]);
+            Object parameterValue = GsonTool.fromJson(retryTask.getParameters(), type);
+            return invokeRetryLinstener(taskObject, parameterValue);
         }
         if (retryTaskTypeEnum == RetryTaskTypeEnum.METHOD) {
             Method sourceMethod = RetryMethodResolver.serializingMethod(taskObject);
