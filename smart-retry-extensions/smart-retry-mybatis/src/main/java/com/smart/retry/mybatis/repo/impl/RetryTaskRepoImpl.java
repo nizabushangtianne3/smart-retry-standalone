@@ -17,7 +17,9 @@ import org.springframework.util.CollectionUtils;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
@@ -28,9 +30,11 @@ import java.util.Locale;
  */
 public class RetryTaskRepoImpl implements RetryTaskRepo {
 
-    private static final List<Integer> RUNNING_STATUS = List.of(RetryTaskStatus.RUNNING.getCode());
+    private static final List<Integer> RUNNING_STATUS =
+            Collections.unmodifiableList(Arrays.asList(RetryTaskStatus.RUNNING.getCode()));
     private static final List<Integer> WAITING_FAIL_STATUS =
-            List.of(RetryTaskStatus.WAITING.getCode(), RetryTaskStatus.FAIL.getCode());
+            Collections.unmodifiableList(Arrays.asList(RetryTaskStatus.WAITING.getCode(),
+                    RetryTaskStatus.FAIL.getCode()));
 
     private final Logger logger = LoggerFactory.getLogger(RetryTaskRepoImpl.class);
 
