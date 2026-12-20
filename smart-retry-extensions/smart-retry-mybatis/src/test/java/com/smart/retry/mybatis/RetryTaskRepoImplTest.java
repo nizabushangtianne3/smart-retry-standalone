@@ -392,6 +392,40 @@ class RetryTaskRepoImplTest {
     }
 
     /**
+     * 普通待执行查询必须复用同一个分片快照。
+     *
+     * <p>此前先读取一次分片列表判空，再用第二次读取填充查询条件。
+     * 并发接管或刷新分片时，两次读取可能落在不同快照上：判空通过后查询
+     * 却拿到空列表，导致这一轮扫描在语义上退化成“按空分片查询”。
+     */
+    @Test
+    void plainWaitingQueryReusesSingleShardingSnapshot() throws Exception {
+        AtomicReference<RetryTaskQuery> capturedQuery = new AtomicReference<>();
+        RetryTaskDao dao = new StubRetryTaskDao() {
+            @Override
+            public List<RetryTaskDO> selectByQuery(RetryTaskQuery query) {
+                capturedQuery.set(query);
+                return super.selectByQuery(query);
+            }
+        };
+        RetryTaskRepoImpl repo = new RetryTaskRepoImpl(dao);
+
+        java.lang.reflect.Field shardingSetField =
+                ShardingContextHolder.class.getDeclaredField("shardingIndexSet");
+        shardingSetField.setAccessible(true);
+        shardingSetField.set(null, new FirstThenEmptyShardSet());
+        try {
+            repo.listAllWaitingRetryTask();
+        } finally {
+            shardingSetField.set(null, new java.util.TreeSet<Long>());
+            ShardingContextHolder.initShardingIndex(Collections.emptyList());
+        }
+
+        assertEquals(List.of(0L), capturedQuery.get().getShardingKeyList(),
+                "判空和查询必须使用同一次分片快照，不能在两次读取间丢失归属");
+    }
+
+    /**
      * 死信查询同样不得请求 scheduleOrder：它按 limit 截断取超时任务，
      * 掺入 next_plan_time 排序只会让分页边界失去确定性。
      */
@@ -416,6 +450,25 @@ class RetryTaskRepoImplTest {
         char[] characters = new char[count];
         java.util.Arrays.fill(characters, character);
         return new String(characters);
+    }
+
+    /**
+     * 第一次拷贝快照非空，第二次拷贝为空；专门暴露分片状态被读取两次的竞态。
+     */
+    private static final class FirstThenEmptyShardSet extends java.util.TreeSet<Long> {
+        private int remainingReads = 2;
+
+        FirstThenEmptyShardSet() {
+            add(0L);
+        }
+
+        @Override
+        public Object[] toArray() {
+            if (--remainingReads == 0) {
+                clear();
+            }
+            return super.toArray();
+        }
     }
     @Test
     void claimRetryTask_withoutExpectedRetryNum_rejectsInsteadOfMatchingNothing() {

@@ -293,7 +293,7 @@ public class RetryTaskRepoImpl implements RetryTaskRepo {
         if (CollectionUtils.isEmpty(shardingKeyList)) {
             return Lists.newArrayList();
         }
-        query.setShardingKeyList(ShardingContextHolder.shardingIndex());
+        query.setShardingKeyList(shardingKeyList);
         query.setStatusList(Lists.newArrayList(RetryTaskStatus.WAITING.getCode(), RetryTaskStatus.FAIL.getCode()));
         query.setMinRetryNum(1);
         query.setMaxNextPlanTime(new Date());
