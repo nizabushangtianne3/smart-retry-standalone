@@ -13,6 +13,7 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -22,17 +23,20 @@ class IpUtilsTest {
     private static final String SYSTEM_PREFER_IPV6 = "java.net.preferIPv6Addresses";
 
     private InetAddress previousLocalAddress;
+    private boolean previousResolved;
     private String previousSystemProperty;
 
     @BeforeEach
     void snapshotMutableState() throws Exception {
         previousLocalAddress = (InetAddress) getStaticField("LOCAL_ADDRESS");
+        previousResolved = (Boolean) getStaticField("LOCAL_ADDRESS_RESOLVED");
         previousSystemProperty = System.getProperty(SYSTEM_PREFER_IPV6);
     }
 
     @AfterEach
     void restoreMutableState() throws Exception {
         setStaticField("LOCAL_ADDRESS", previousLocalAddress);
+        setStaticField("LOCAL_ADDRESS_RESOLVED", previousResolved);
         if (previousSystemProperty == null) {
             System.clearProperty(SYSTEM_PREFER_IPV6);
         } else {
@@ -75,9 +79,22 @@ class IpUtilsTest {
     void getIpReturnsHostAddressWithoutRecachingWhenAlreadyCached() throws Exception {
         InetAddress cached = inet4("10.20.30.40");
         setStaticField("LOCAL_ADDRESS", cached);
+        setStaticField("LOCAL_ADDRESS_RESOLVED", true);
 
         assertEquals("10.20.30.40", callGetIp());
         assertSame(cached, getStaticField("LOCAL_ADDRESS"));
+    }
+
+    @Test
+    void cachedUnresolvedResultIsReusedWithoutReprobing() throws Exception {
+        setStaticField("LOCAL_ADDRESS", null);
+        setStaticField("LOCAL_ADDRESS_RESOLVED", true);
+
+        assertNull(callGetIp());
+        assertNull(callGetIp());
+
+        assertEquals(null, getStaticField("LOCAL_ADDRESS"), "已解析为未命中的地址不得被覆盖");
+        assertEquals(Boolean.TRUE, getStaticField("LOCAL_ADDRESS_RESOLVED"), "未命中结果必须保持已解析状态，否则会重复扫描网卡");
     }
 
     private static InetAddress toValidAddress(InetAddress address) {
