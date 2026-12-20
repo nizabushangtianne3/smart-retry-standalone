@@ -480,6 +480,39 @@ class RetryTaskRepoImplTest {
         assertFalse(capturedQuery.get().isScheduleOrder(),
                 "死信扫描没有游标条件，必须走 order by id");
     }
+
+    /**
+     * 死信与待执行查询的状态条件是固定值，Mapper 只读不写。
+     * 每次扫描都新建 ArrayList 是纯分配开销，且两处待执行扫描应复用同一份常量。
+     */
+    @Test
+    void statusScanQueriesReuseImmutableStatusLists() {
+        List<RetryTaskQuery> capturedQueries = new java.util.concurrent.CopyOnWriteArrayList<>();
+        RetryTaskDao dao = new StubRetryTaskDao() {
+            @Override
+            public List<RetryTaskDO> selectByQuery(RetryTaskQuery query) {
+                capturedQueries.add(query);
+                return super.selectByQuery(query);
+            }
+        };
+        RetryTaskRepoImpl repo = new RetryTaskRepoImpl(dao);
+
+        repo.listAllDeadTask(new Date(1000L));
+        repo.listAllWaitingRetryTask();
+        repo.listAllWaitingRetryTaskAfter(new Date(), null, null, 500);
+
+        assertEquals(3, capturedQueries.size());
+        assertEquals(List.of(RetryTaskStatus.RUNNING.getCode()), capturedQueries.get(0).getStatusList());
+        assertEquals(List.of(RetryTaskStatus.WAITING.getCode(), RetryTaskStatus.FAIL.getCode()),
+                capturedQueries.get(1).getStatusList());
+        assertEquals(capturedQueries.get(1).getStatusList(), capturedQueries.get(2).getStatusList());
+        assertSame(capturedQueries.get(1).getStatusList(), capturedQueries.get(2).getStatusList());
+        assertThrows(UnsupportedOperationException.class,
+                () -> capturedQueries.get(0).getStatusList().add(123));
+        assertThrows(UnsupportedOperationException.class,
+                () -> capturedQueries.get(1).getStatusList().add(123));
+    }
+
     private static String repeat(char character, int count) {
         char[] characters = new char[count];
         java.util.Arrays.fill(characters, character);

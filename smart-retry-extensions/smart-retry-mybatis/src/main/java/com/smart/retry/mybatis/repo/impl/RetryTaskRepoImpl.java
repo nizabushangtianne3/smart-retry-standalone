@@ -1,6 +1,5 @@
 package com.smart.retry.mybatis.repo.impl;
 
-import com.google.common.collect.Lists;
 import com.smart.retry.common.constant.RetryTaskStatus;
 import com.smart.retry.common.exception.DuplicateActiveRetryTaskException;
 import com.smart.retry.common.exception.RetryException;
@@ -17,6 +16,7 @@ import org.springframework.beans.BeanUtils;
 import org.springframework.util.CollectionUtils;
 
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -27,6 +27,10 @@ import java.util.Locale;
  * @Description: 重试任务的读写实现：保存、更新、认领、超时复活与待执行查询
  */
 public class RetryTaskRepoImpl implements RetryTaskRepo {
+
+    private static final List<Integer> RUNNING_STATUS = List.of(RetryTaskStatus.RUNNING.getCode());
+    private static final List<Integer> WAITING_FAIL_STATUS =
+            List.of(RetryTaskStatus.WAITING.getCode(), RetryTaskStatus.FAIL.getCode());
 
     private final Logger logger = LoggerFactory.getLogger(RetryTaskRepoImpl.class);
 
@@ -265,13 +269,13 @@ public class RetryTaskRepoImpl implements RetryTaskRepo {
         //如果获取不到分区，则返回空列表，不执行任何重试任务
         List<Long> shardingKeyList = ShardingContextHolder.shardingIndex();
         if (CollectionUtils.isEmpty(shardingKeyList)) {
-            return Lists.newArrayList();
+            return new ArrayList<>();
         }
         long currentTime = System.currentTimeMillis();
         query.setDeadTaskTime(deadTaskTime);
         query.setTimeoutSeconds(deadTimeoutSeconds(deadTaskTime, currentTime));
         query.setShardingKeyList(shardingKeyList);
-        query.setStatusList(Lists.newArrayList(RetryTaskStatus.RUNNING.getCode()));
+        query.setStatusList(RUNNING_STATUS);
         query.setOffset(0);
         query.setLimit(1000);
 
@@ -291,10 +295,10 @@ public class RetryTaskRepoImpl implements RetryTaskRepo {
         //如果获取不到分区，则返回空列表，不执行任何重试任务
         List<Long> shardingKeyList = ShardingContextHolder.shardingIndex();
         if (CollectionUtils.isEmpty(shardingKeyList)) {
-            return Lists.newArrayList();
+            return new ArrayList<>();
         }
         query.setShardingKeyList(shardingKeyList);
-        query.setStatusList(Lists.newArrayList(RetryTaskStatus.WAITING.getCode(), RetryTaskStatus.FAIL.getCode()));
+        query.setStatusList(WAITING_FAIL_STATUS);
         query.setMinRetryNum(1);
         query.setMaxNextPlanTime(new Date());
         //默认查询1000条数据
@@ -315,10 +319,10 @@ public class RetryTaskRepoImpl implements RetryTaskRepo {
         //如果获取不到分区，则返回空列表，不执行任何重试任务
         List<Long> shardingKeyList = ShardingContextHolder.shardingIndex();
         if (CollectionUtils.isEmpty(shardingKeyList)) {
-            return Lists.newArrayList();
+            return new ArrayList<>();
         }
         query.setShardingKeyList(shardingKeyList);
-        query.setStatusList(Lists.newArrayList(RetryTaskStatus.WAITING.getCode(), RetryTaskStatus.FAIL.getCode()));
+        query.setStatusList(WAITING_FAIL_STATUS);
         query.setMinRetryNum(1);
         query.setMaxNextPlanTime(maxNextPlanTime != null ? maxNextPlanTime : new Date());
         query.setCursorNextPlanTime(cursorNextPlanTime);
