@@ -1,10 +1,15 @@
 package com.smart.retry.core;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.smart.retry.common.model.RetryTask;
 import com.smart.retry.core.config.SmartExecutorConfigure;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import java.lang.reflect.Field;
 import java.util.Date;
@@ -32,11 +37,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SimpleContainerMemoryLimitTest {
 
     private static final int MAX = 100;
+    private SmartExecutorConfigure configure;
     private SimpleContainer container;
 
     @BeforeEach
     void initContainerAndCleanState() throws Exception {
-        SmartExecutorConfigure configure = new SmartExecutorConfigure();
+        configure = new SmartExecutorConfigure();
         configure.setMaxInMemory(MAX);
 
         // enqueue / enqueueIfInWindow 不依赖 retryConfiguration，传 null 即可初始化静态 smartConfigure
@@ -174,6 +180,70 @@ class SimpleContainerMemoryLimitTest {
     }
 
     @Test
+    void enqueueIfInWindow_outsideWindow_logsInfoWhenEnabled() throws Exception {
+        setPreloadWindowMs(0L);
+        configure.setLogger(true);
+        RetryTask task = newTask("tc", "outside-info", 60_000);
+        ListAppender<ILoggingEvent> appender = attachListAppender();
+
+        try {
+            SimpleContainer.enqueueIfInWindow(task);
+
+            assertEquals(0, RetryTaskCache.size());
+            assertEquals(1, appender.list.size());
+            ILoggingEvent event = appender.list.get(0);
+            assertEquals(Level.INFO, event.getLevel());
+            String message = event.getFormattedMessage();
+            assertTrue(message.contains("任务不在预加载窗口内"));
+            assertTrue(message.contains(String.valueOf(task.getId())));
+            assertTrue(message.contains("preloadWindowMs=0"));
+        } finally {
+            detachListAppender(appender);
+        }
+    }
+
+    @Test
+    void enqueueIfInWindow_outsideWindow_doesNotLogWhenDisabled() throws Exception {
+        setPreloadWindowMs(0L);
+        configure.setLogger(false);
+        ListAppender<ILoggingEvent> appender = attachListAppender();
+
+        try {
+            SimpleContainer.enqueueIfInWindow(newTask("tc", "outside-quiet", 60_000));
+
+            assertEquals(0, RetryTaskCache.size());
+            assertEquals(0, appender.list.size());
+        } finally {
+            detachListAppender(appender);
+        }
+    }
+
+    @Test
+    void enqueueIfInWindow_memoryFull_logsWarningEvenWhenInfoDisabled() throws Exception {
+        setPreloadWindowMs(0L);
+        configure.setLogger(false);
+        fillToLimit();
+        RetryTask task = newTask("tc", "overflow-warning", -1_000);
+        ListAppender<ILoggingEvent> appender = attachListAppender();
+
+        try {
+            SimpleContainer.enqueueIfInWindow(task);
+
+            assertEquals(MAX, RetryTaskCache.size());
+            assertEquals(MAX, delayQueueSize());
+            assertEquals(1, appender.list.size());
+            ILoggingEvent event = appender.list.get(0);
+            assertEquals(Level.WARN, event.getLevel());
+            String message = event.getFormattedMessage();
+            assertTrue(message.contains("内存任务数已达到上限"));
+            assertTrue(message.contains(String.valueOf(task.getId())));
+            assertTrue(message.contains("maxInMemory=" + MAX));
+        } finally {
+            detachListAppender(appender);
+        }
+    }
+
+    @Test
     void enqueueIfInWindow_memoryFull_notEnqueued() throws Exception {
         fillToLimit();
         assertEquals(MAX, RetryTaskCache.size());
@@ -269,5 +339,18 @@ class SimpleContainerMemoryLimitTest {
         @SuppressWarnings("unchecked")
         DelayQueue<?> queue = (DelayQueue<?>) field.get(null);
         return queue.size();
+    }
+
+    private ListAppender<ILoggingEvent> attachListAppender() {
+        Logger logger = (Logger) LoggerFactory.getLogger(SimpleContainer.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        return appender;
+    }
+
+    private void detachListAppender(ListAppender<ILoggingEvent> appender) {
+        Logger logger = (Logger) LoggerFactory.getLogger(SimpleContainer.class);
+        logger.detachAppender(appender);
     }
 }
