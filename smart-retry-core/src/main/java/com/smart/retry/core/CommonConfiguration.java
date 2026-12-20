@@ -37,6 +37,8 @@ public class CommonConfiguration{
     @ConditionalOnMissingBean(RetryConfiguration.class)
     public RetryConfiguration getRetryConfiguration(RetryTaskAccess retryTaskAccess) {
 
+        Identifier identifier = new MD5Identifier();
+        JsonSerializer serializer = new JsonSerializer();
         return new RetryConfiguration() {
             @Override
             public RetryTaskAccess getRetryTaskAcess() {
@@ -45,12 +47,12 @@ public class CommonConfiguration{
 
             @Override
             public Identifier getIdentifier() {
-                return new MD5Identifier();
+                return identifier;
             }
 
             @Override
             public SmartSerializer getSmartSerializer() {
-                return new JsonSerializer();
+                return serializer;
             }
 
         };

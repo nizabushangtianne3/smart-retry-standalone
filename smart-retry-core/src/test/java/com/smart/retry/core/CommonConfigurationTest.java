@@ -47,6 +47,10 @@ class CommonConfigurationTest {
         assertSame(access, retryConfiguration.getRetryTaskAcess());
         assertTrue(retryConfiguration.getIdentifier() instanceof com.smart.retry.core.identifier.MD5Identifier);
         assertTrue(retryConfiguration.getSmartSerializer() instanceof JsonSerializer);
+        assertSame(retryConfiguration.getIdentifier(), retryConfiguration.getIdentifier(),
+                "标识器无状态，重复获取应复用同一实例");
+        assertSame(retryConfiguration.getSmartSerializer(), retryConfiguration.getSmartSerializer(),
+                "序列化器无状态，重复获取应复用同一实例");
     }
 
     @Test
