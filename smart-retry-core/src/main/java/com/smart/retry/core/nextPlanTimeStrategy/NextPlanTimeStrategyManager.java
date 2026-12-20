@@ -13,16 +13,32 @@ import java.util.Date;
  */
 public class NextPlanTimeStrategyManager {
 
+    private static final FixedNextPlanTimeStrategy FIXED_STRATEGY = new FixedNextPlanTimeStrategy();
+    private static final IncrementingNextPlanTimeStrategy INCREMENTING_STRATEGY =
+            new IncrementingNextPlanTimeStrategy();
+    private static final BackOffNextPlanTimeStrategy BACKOFF_STRATEGY = new BackOffNextPlanTimeStrategy();
+    private static final FibonacciNextPlanTimeStrategy FIBONACCI_STRATEGY =
+            new FibonacciNextPlanTimeStrategy();
+
     public static Date nextTime(RetryTask retryTask){
         NextPlanTimeStrategyEnum retryTypeEnum = NextPlanTimeStrategyEnum.getByCode(retryTask.getNextPlanTimeStrategy());
         if (retryTypeEnum == null || retryTypeEnum == NextPlanTimeStrategyEnum.FIXED) {
-            return new FixedNextPlanTimeStrategy().nextExecuteTime(retryTask);
+            return FIXED_STRATEGY.nextExecuteTime(retryTask);
         }
         return switch (retryTypeEnum) {
-            case INCREMENTING -> new IncrementingNextPlanTimeStrategy().nextExecuteTime(retryTask);
-            case BACKOFF -> new BackOffNextPlanTimeStrategy().nextExecuteTime(retryTask);
-            case FIBONACCI -> new FibonacciNextPlanTimeStrategy().nextExecuteTime(retryTask);
+            case INCREMENTING -> INCREMENTING_STRATEGY.nextExecuteTime(retryTask);
+            case BACKOFF -> BACKOFF_STRATEGY.nextExecuteTime(retryTask);
+            case FIBONACCI -> FIBONACCI_STRATEGY.nextExecuteTime(retryTask);
             case FIXED -> throw new IllegalStateException("unreachable");
+        };
+    }
+
+    static NextPlanTimeStrategy strategy(NextPlanTimeStrategyEnum strategyEnum) {
+        return switch (strategyEnum) {
+            case FIXED -> FIXED_STRATEGY;
+            case INCREMENTING -> INCREMENTING_STRATEGY;
+            case BACKOFF -> BACKOFF_STRATEGY;
+            case FIBONACCI -> FIBONACCI_STRATEGY;
         };
     }
 

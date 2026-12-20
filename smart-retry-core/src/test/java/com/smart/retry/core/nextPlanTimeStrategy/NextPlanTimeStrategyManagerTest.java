@@ -6,15 +6,36 @@ import com.smart.retry.common.model.RetryTask;
 import org.junit.jupiter.api.Test;
 
 import java.util.Date;
+import java.lang.reflect.Method;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NextPlanTimeStrategyManagerTest {
 
     private static final long CURRENT_TIME = 4_100_000_000_000L;
+
+    /**
+     * nextTime 是任务执行热路径；四种策略都无状态，分发时应复用单例，
+     * 而不是每次计算都新建策略对象。
+     */
+    @Test
+    void reusesStatelessStrategyInstances() throws Exception {
+        assertSame(strategy(NextPlanTimeStrategyEnum.FIXED),
+                strategy(NextPlanTimeStrategyEnum.FIXED));
+        assertSame(strategy(NextPlanTimeStrategyEnum.INCREMENTING),
+                strategy(NextPlanTimeStrategyEnum.INCREMENTING));
+        assertSame(strategy(NextPlanTimeStrategyEnum.BACKOFF),
+                strategy(NextPlanTimeStrategyEnum.BACKOFF));
+        assertSame(strategy(NextPlanTimeStrategyEnum.FIBONACCI),
+                strategy(NextPlanTimeStrategyEnum.FIBONACCI));
+        assertNotSame(strategy(NextPlanTimeStrategyEnum.FIXED),
+                strategy(NextPlanTimeStrategyEnum.INCREMENTING));
+    }
 
     @Test
     void fixedStrategy_keepsExistingSchedule() {
@@ -255,5 +276,12 @@ class NextPlanTimeStrategyManagerTest {
 
     private static Date nextTime(RetryTask task) {
         return NextPlanTimeStrategyManager.nextTime(task);
+    }
+
+    private static NextPlanTimeStrategy strategy(NextPlanTimeStrategyEnum strategyEnum) throws Exception {
+        Method method = NextPlanTimeStrategyManager.class.getDeclaredMethod("strategy",
+                NextPlanTimeStrategyEnum.class);
+        method.setAccessible(true);
+        return (NextPlanTimeStrategy) method.invoke(null, strategyEnum);
     }
 }
