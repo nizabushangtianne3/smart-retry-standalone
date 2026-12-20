@@ -332,10 +332,11 @@ public class RetryTaskRepoImpl implements RetryTaskRepo {
     @Override
     public int deleteByGmtCreate(Date gmtCreate, int limitRows, int status) {
         int deleteCount = 0;
+        List<Long> shardingKeyList = ShardingContextHolder.shardingIndex();
         while (true) {
             int deleteRows = retryTaskDao.deleteByGmtCreate(gmtCreate,
                     limitRows,
-                    ShardingContextHolder.shardingIndex(),
+                    shardingKeyList,
                     status);
             deleteCount += deleteRows;
             if (deleteRows < limitRows) {

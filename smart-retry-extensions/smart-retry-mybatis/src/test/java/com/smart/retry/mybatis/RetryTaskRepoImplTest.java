@@ -426,6 +426,40 @@ class RetryTaskRepoImplTest {
     }
 
     /**
+     * 历史清理循环必须复用同一个分片快照。
+     *
+     * <p>分片刷新发生在多轮 DELETE 之间时，旧分片扫描应自然提前结束；
+     * 新分片交给下一轮清理任务处理，不能让一次清理混用多个分片快照。
+     */
+    @Test
+    void deleteHistoryBatchSharesOneShardingSnapshot() throws Exception {
+        java.lang.reflect.Field shardingSetField =
+                ShardingContextHolder.class.getDeclaredField("shardingIndexSet");
+        shardingSetField.setAccessible(true);
+        shardingSetField.set(null, new SnapshotOnceShardSet());
+        try {
+            List<List<Long>> capturedShardingKeys = new java.util.concurrent.CopyOnWriteArrayList<>();
+            RetryTaskDao dao = new StubRetryTaskDao() {
+                @Override
+                public int deleteByGmtCreate(Date gmtCreate, int limitRows,
+                                             List<Long> shardingKeyList, int status) {
+                    capturedShardingKeys.add(shardingKeyList);
+                    return 1;
+                }
+            };
+            RetryTaskRepoImpl repo = new RetryTaskRepoImpl(dao);
+
+            repo.deleteByGmtCreate(new Date(0L), 10, RetryTaskStatus.SUCCESS.getCode());
+
+            assertEquals(1, capturedShardingKeys.size(), "每批删除必须复用同一个分片快照");
+            assertEquals(List.of(0L), capturedShardingKeys.get(0));
+        } finally {
+            shardingSetField.set(null, new java.util.TreeSet<Long>());
+            ShardingContextHolder.initShardingIndex(Collections.emptyList());
+        }
+    }
+
+    /**
      * 死信查询同样不得请求 scheduleOrder：它按 limit 截断取超时任务，
      * 掺入 next_plan_time 排序只会让分页边界失去确定性。
      */
@@ -470,6 +504,27 @@ class RetryTaskRepoImplTest {
             return super.toArray();
         }
     }
+
+    /**
+     * 只允许读取一次快照；第二次读取返回空，模拟分片刷新发生在 DELETE 循环之间。
+     */
+    private static final class SnapshotOnceShardSet extends java.util.TreeSet<Long> {
+        private boolean firstRead = true;
+
+        SnapshotOnceShardSet() {
+            add(0L);
+        }
+
+        @Override
+        public Object[] toArray() {
+            if (!firstRead) {
+                clear();
+            }
+            firstRead = false;
+            return super.toArray();
+        }
+    }
+
     @Test
     void claimRetryTask_withoutExpectedRetryNum_rejectsInsteadOfMatchingNothing() {
         // 三方言 SQL 都是 and retry_num = #{expectedRetryNum}。expectedRetryNum 为 null 时
